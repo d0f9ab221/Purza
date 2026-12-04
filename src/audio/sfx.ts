@@ -58,6 +58,70 @@ export const SFX = {
     playTone(540, 0.12, 'sawtooth', 0.055);
     setTimeout(() => playTone(680, 0.18, 'sawtooth', 0.055), 140);
   },
+  carHorn: (pattern: 'short' | 'double' = 'short', pitchShift = 1.0) => {
+    const ctx = ensureAudio();
+    if (!ctx) return;
+
+    const triggerBlast = (startOffset: number, duration: number, peakVol: number) => {
+      const t0 = ctx.currentTime + startOffset;
+      const tEnd = t0 + duration;
+
+      // Dual-shell automotive Fiamm-style horn (major third + slight organic detune)
+      const oscLow = ctx.createOscillator();
+      const oscHigh = ctx.createOscillator();
+      const oscBody = ctx.createOscillator();
+      oscLow.type = 'sawtooth';
+      oscHigh.type = 'sawtooth';
+      oscBody.type = 'triangle';
+
+      oscLow.frequency.setValueAtTime(398 * pitchShift, t0);
+      oscHigh.frequency.setValueAtTime(498 * pitchShift, t0);
+      oscBody.frequency.setValueAtTime(199 * pitchShift, t0);
+
+      // Slight natural voltage sag at end of honk
+      oscLow.frequency.linearRampToValueAtTime(393 * pitchShift, tEnd);
+      oscHigh.frequency.linearRampToValueAtTime(492 * pitchShift, tEnd);
+
+      // Warm resonant horn grille filter so it sounds metallic/real, not raw 8-bit buzz
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(1450, t0);
+      lp.Q.setValueAtTime(2.1, t0);
+
+      const peak = ctx.createBiquadFilter();
+      peak.type = 'peaking';
+      peak.frequency.setValueAtTime(860, t0);
+      peak.Q.setValueAtTime(1.6, t0);
+      peak.gain.setValueAtTime(5.5, t0);
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, t0);
+      gain.gain.linearRampToValueAtTime(peakVol, t0 + 0.014);
+      gain.gain.setValueAtTime(peakVol * 0.92, Math.max(t0 + 0.02, tEnd - 0.045));
+      gain.gain.exponentialRampToValueAtTime(0.0001, tEnd);
+
+      oscLow.connect(lp);
+      oscHigh.connect(lp);
+      oscBody.connect(lp);
+      lp.connect(peak);
+      peak.connect(gain);
+      gain.connect(ctx.destination);
+
+      oscLow.start(t0);
+      oscHigh.start(t0);
+      oscBody.start(t0);
+      oscLow.stop(tEnd + 0.01);
+      oscHigh.stop(tEnd + 0.01);
+      oscBody.stop(tEnd + 0.01);
+    };
+
+    if (pattern === 'double') {
+      triggerBlast(0, 0.15, 0.09);
+      triggerBlast(0.22, 0.38, 0.105);
+    } else {
+      triggerBlast(0, 0.26, 0.095);
+    }
+  },
   pcBoot: () => {
     playTone(523, 0.09, 'sine', 0.06);
     setTimeout(() => playTone(659, 0.09, 'sine', 0.06), 70);

@@ -341,10 +341,34 @@ export class PurzaEngine {
     dir: 1 | -1;
     carIdx: number;
     speed: number;
+    currentSpeed: number;
     pauseTimer: number;
+    blockedByPlayer: boolean;
+    hornTimer: number;
+    hornCount: number;
   }> = [
-    { z: 45.4, dir: -1, carIdx: -1, speed: 14.5, pauseTimer: 0 },
-    { z: 50.6, dir: 1, carIdx: -1, speed: 15.5, pauseTimer: 0.6 },
+    {
+      z: 45.4,
+      dir: -1,
+      carIdx: -1,
+      speed: 14.5,
+      currentSpeed: 14.5,
+      pauseTimer: 0,
+      blockedByPlayer: false,
+      hornTimer: 0,
+      hornCount: 0,
+    },
+    {
+      z: 50.6,
+      dir: 1,
+      carIdx: -1,
+      speed: 15.5,
+      currentSpeed: 15.5,
+      pauseTimer: 0.6,
+      blockedByPlayer: false,
+      hornTimer: 0,
+      hornCount: 0,
+    },
   ];
   private roadCarCursor = 0;
 
@@ -2647,7 +2671,31 @@ export class PurzaEngine {
           const std = mat as THREE.MeshStandardMaterial;
           if ('envMap' in std) {
             std.envMap = this.scene.environment;
-            std.envMapIntensity = 1.15;
+            std.envMapIntensity =
+              std.roughness !== undefined && std.roughness > 0.78 && (std.metalness ?? 0) < 0.15
+                ? 0.18
+                : 1.1;
+          }
+          if (id === 'dodge_charger') {
+            if (std.name === 'tire') {
+              std.color.setHex(0x14161a);
+              std.roughness = 0.94;
+              std.metalness = 0.0;
+              std.envMapIntensity = 0.12;
+            } else if (std.name === 'grey') {
+              std.color.setHex(0x707985);
+              std.metalness = 0.68;
+              std.roughness = 0.36;
+              std.envMapIntensity = 0.65;
+            } else if (std.name === 'black' || std.name === 'really_Black') {
+              std.color.setHex(0x111317);
+              std.envMapIntensity = 0.18;
+            } else if (std.name === 'glass') {
+              std.color.setHex(0x14222f);
+              std.roughness = 0.08;
+              std.metalness = 0.85;
+              std.envMapIntensity = 0.95;
+            }
           }
           if ('emissive' in std) {
             if (std.name === 'red_light' || std.name === 'TailLights' || std.name === 'Emission.001') {
@@ -2678,7 +2726,11 @@ export class PurzaEngine {
     car.inUse = true;
     lane.carIdx = carIdx;
     lane.speed = speed;
+    lane.currentSpeed = speed;
     lane.pauseTimer = 0;
+    lane.blockedByPlayer = false;
+    lane.hornTimer = 0;
+    lane.hornCount = 0;
     car.group.position.set(startX, -0.008, lane.z);
     car.group.rotation.y = lane.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
     car.group.visible = true;
@@ -2690,8 +2742,60 @@ export class PurzaEngine {
       const lane = this.roadLanes[li];
       if (lane.carIdx >= 0) {
         const car = this.roadCarPool[lane.carIdx];
-        const moveDist = lane.speed * dt;
+        const px = this.player.pos.x;
+        const pz = this.player.pos.z;
+        const aheadDist = (px - car.group.position.x) * lane.dir;
+        const inLane = this.gameStarted && Math.abs(pz - lane.z) < 2.35;
+        const blocked = inLane && aheadDist > 1.8 && aheadDist < 14.0;
+
+        if (blocked) {
+          const stopGap = 4.45;
+          const targetSpeed =
+            aheadDist <= stopGap
+              ? 0
+              : lane.speed * Math.min(1, (aheadDist - stopGap) / (14.0 - stopGap));
+          lane.currentSpeed = THREE.MathUtils.damp(lane.currentSpeed, targetSpeed, 9.0, dt);
+          if (aheadDist <= stopGap + 0.15 && lane.currentSpeed < 0.35) {
+            lane.currentSpeed = 0;
+          }
+
+          const pitch =
+            car.id === 'police_car'
+              ? 0.93
+              : car.id === 'mazda_rx7'
+                ? 1.07
+                : car.id === 'lambo_aventador'
+                  ? 1.12
+                  : 0.98;
+          if (!lane.blockedByPlayer) {
+            lane.blockedByPlayer = true;
+            lane.hornCount = 1;
+            SFX.carHorn('short', pitch);
+            lane.hornTimer = 1.65 + Math.random() * 0.9;
+          } else {
+            lane.hornTimer -= dt;
+            if (lane.hornTimer <= 0) {
+              SFX.carHorn(lane.hornCount % 2 === 1 ? 'double' : 'short', pitch);
+              lane.hornCount++;
+              lane.hornTimer = 1.85 + Math.random() * 1.15;
+            }
+          }
+        } else {
+          lane.blockedByPlayer = false;
+          lane.hornTimer = 0;
+          lane.currentSpeed = THREE.MathUtils.damp(lane.currentSpeed, lane.speed, 3.0, dt);
+        }
+
+        const moveDist = lane.currentSpeed * dt;
         car.group.position.x += lane.dir * moveDist;
+        if (blocked) {
+          const postAhead = (px - car.group.position.x) * lane.dir;
+          if (postAhead < 4.25) {
+            car.group.position.x = px - lane.dir * 4.25;
+            lane.currentSpeed = 0;
+          }
+        }
+
         for (let wi = 0; wi < car.wheels.length; wi++) {
           const w = car.wheels[wi];
           w.pivot.rotation.x += moveDist / w.radius;
@@ -2703,6 +2807,7 @@ export class PurzaEngine {
           car.group.visible = false;
           car.inUse = false;
           lane.carIdx = -1;
+          lane.blockedByPlayer = false;
           lane.pauseTimer = 1.0 + Math.random() * 1.4;
         }
       } else {
@@ -3093,6 +3198,31 @@ export class PurzaEngine {
             pos.z += (dz / dist) * push;
           } else {
             pos.x = cc.x + minDist;
+          }
+        }
+      }
+      if (pos === this.player.pos && pos.z > 41.5) {
+        for (let li = 0; li < this.roadLanes.length; li++) {
+          const lane = this.roadLanes[li];
+          if (lane.carIdx < 0) continue;
+          const car = this.roadCarPool[lane.carIdx];
+          if (!car || !car.group.visible) continue;
+          const cx = car.group.position.x;
+          const cz = lane.z;
+          const closestX = Math.max(cx - 2.35, Math.min(pos.x, cx + 2.35));
+          const closestZ = Math.max(cz - 1.05, Math.min(pos.z, cz + 1.05));
+          const dx = pos.x - closestX;
+          const dz = pos.z - closestZ;
+          const distSq = dx * dx + dz * dz;
+          if (distSq < radius * radius) {
+            const dist = Math.sqrt(distSq);
+            if (dist > 0.0001) {
+              const push = radius - dist;
+              pos.x += (dx / dist) * push;
+              pos.z += (dz / dist) * push;
+            } else {
+              pos.z = pos.z >= cz ? cz + 1.05 + radius : cz - 1.05 - radius;
+            }
           }
         }
       }
