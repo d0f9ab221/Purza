@@ -245,48 +245,56 @@ export function App() {
         onTogglePhone={() => setPhoneOpen((p) => !p)}
       />
 
-      <SmartphoneModal
-        open={phoneOpen}
-        snapshot={snapshot}
-        engine={engineRef.current}
-        onClose={() => setPhoneOpen(false)}
-      />
+      {phoneOpen && (
+        <SmartphoneModal
+          open={phoneOpen}
+          snapshot={snapshot}
+          engine={engineRef.current}
+          onClose={() => setPhoneOpen(false)}
+        />
+      )}
 
-      <Windows11Modal
-        open={pcOpen}
-        activeTab={pcActiveTab}
-        snapshot={snapshot}
-        engine={engineRef.current}
-        onSelectTab={(tab) => setPcActiveTab(tab)}
-        onClose={() => setPcOpen(false)}
-        onPickGLBFile={handlePickGLBFile}
-      />
+      {pcOpen && (
+        <Windows11Modal
+          open={pcOpen}
+          activeTab={pcActiveTab}
+          snapshot={snapshot}
+          engine={engineRef.current}
+          onSelectTab={(tab) => setPcActiveTab(tab)}
+          onClose={() => setPcOpen(false)}
+          onPickGLBFile={handlePickGLBFile}
+        />
+      )}
 
-      <BillingModal
-        open={billingOpen}
-        session={snapshot.billingSession}
-        engine={engineRef.current}
-      />
+      {billingOpen && (
+        <BillingModal
+          open={billingOpen}
+          session={snapshot.billingSession}
+          engine={engineRef.current}
+        />
+      )}
 
-      <SettingsModal
-        open={settingsOpen}
-        snapshot={snapshot}
-        engine={engineRef.current}
-        onClose={() => setSettingsOpen(false)}
-        onOpenGLBStudio={() => {
-          setSettingsOpen(false);
-          setPcActiveTab('glb');
-          setPcOpen(true);
-        }}
-        onReverifyAssets={() => {
-          try {
-            localStorage.removeItem(ASSET_PACK_KEY);
-          } catch {}
-          setSettingsOpen(false);
-          setDownloadFastMode(false);
-          setShowDownload(true);
-        }}
-      />
+      {settingsOpen && (
+        <SettingsModal
+          open={settingsOpen}
+          snapshot={snapshot}
+          engine={engineRef.current}
+          onClose={() => setSettingsOpen(false)}
+          onOpenGLBStudio={() => {
+            setSettingsOpen(false);
+            setPcActiveTab('glb');
+            setPcOpen(true);
+          }}
+          onReverifyAssets={() => {
+            try {
+              localStorage.removeItem(ASSET_PACK_KEY);
+            } catch {}
+            setSettingsOpen(false);
+            setDownloadFastMode(false);
+            setShowDownload(true);
+          }}
+        />
+      )}
 
       <PortraitHint />
 

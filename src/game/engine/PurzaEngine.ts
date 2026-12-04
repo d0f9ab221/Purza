@@ -68,6 +68,7 @@ import {
 } from './parts3d';
 
 import { FPSHandRig } from './fpsHandRig';
+import { mergeStaticGroupByMaterial } from './geoBatch';
 
 interface ColliderAABB {
   minX: number;
@@ -326,7 +327,7 @@ export class PurzaEngine {
   private delivBayX: number;
   private delivBayZ: number;
   private showroomCarsGroup: THREE.Group;
-  private showroomFillLight: THREE.PointLight | null = null;
+  private showroomBmwMaterials: THREE.MeshStandardMaterial[] = [];
 
   // NPCs
   private mainCounterX: number;
@@ -411,6 +412,10 @@ export class PurzaEngine {
   private dayClockAccum = 0;
   private wholesaleEmitAccum = 0;
   private titleAngle = 0;
+  private shadowRefreshAccum = 0;
+  private shadowRefreshInterval = 0.25;
+  private shelfCullAccum = 0;
+  private npcAnimToggle = 0;
 
   // Scratch vectors (zero per-frame allocations)
   private readonly _fwd = new THREE.Vector3();
@@ -456,11 +461,13 @@ export class PurzaEngine {
     this.renderer = new THREE.WebGLRenderer({
       antialias: !this.isSoftwareGl,
       powerPreference: 'high-performance',
+      stencil: false,
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.12;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
     this.host.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
@@ -482,16 +489,13 @@ export class PurzaEngine {
     roomEnv.dispose();
     pmremGenerator.dispose();
 
-    this.purzaWorld = createPurzaWorld(this.renderer, this.scene, { stock: false });
-    this.scene.traverse((obj) => {
-      if ((obj as THREE.DirectionalLight).isDirectionalLight && !this.worldSun) {
-        this.worldSun = obj as THREE.DirectionalLight;
-      }
+    this.purzaWorld = createPurzaWorld(this.renderer, this.scene, {
+      stock: false,
+      envMap: this.scene.environment,
     });
+    this.worldSun = this.purzaWorld.sun || null;
     if (this.worldSun) {
-      this.worldSun.shadow.mapSize.set(2048, 2048);
-      this.worldSun.shadow.map?.dispose();
-      this.worldSun.shadow.map = null;
+      this.worldSun.shadow.mapSize.set(1024, 1024);
     }
 
     this.maxAniso = Math.min(4, this.renderer.capabilities.getMaxAnisotropy() || 1);
@@ -537,14 +541,7 @@ export class PurzaEngine {
     // 3b. Showroom BMW i8 Display Cars (direct local GLB module parsed with app Three.js instance)
     this.showroomCarsGroup = new THREE.Group();
     this.scene.add(this.showroomCarsGroup);
-    this.showroomFillLight = new THREE.PointLight(
-      0xf8fafc,
-      this.gameState.showroomLightsBoost ? 18 : 7,
-      22,
-      1.35
-    );
-    this.showroomFillLight.position.set(-5.25, 5.0, 7.75);
-    this.scene.add(this.showroomFillLight);
+    this.applyShowroomLights();
     void this.loadShowroomBmwI8Cars();
 
     // 4. Seed 32 Online Marketing Orders (completely separated from wholesaleOrders!)
@@ -736,7 +733,13 @@ export class PurzaEngine {
       return this.customGLBCache.get(partId)!.clone(true);
     }
     if (!this.partTemplateCache.has(partId)) {
-      this.partTemplateCache.set(partId, buildProceduralPart(partId, this.mats, this.purzaWorld));
+      const proto = buildProceduralPart(partId, this.mats, this.purzaWorld);
+      mergeStaticGroupByMaterial(proto, {
+        castShadow: false,
+        receiveShadow: true,
+        frustumCulled: true,
+      });
+      this.partTemplateCache.set(partId, proto);
     }
     return this.partTemplateCache.get(partId)!.clone(true);
   }
@@ -1046,6 +1049,7 @@ export class PurzaEngine {
     g.add(lbl);
 
     this.scene.add(g);
+    this.requestShadowUpdate();
     const rec: WorldBox = { partId, qty, group: g, mesh: boxMesh };
     this.worldBoxes.push(rec);
 
@@ -1059,6 +1063,7 @@ export class PurzaEngine {
         }
         this.heldBox = { partId, qty };
         this.scene.remove(g);
+        this.requestShadowUpdate();
         const idx = this.worldBoxes.indexOf(rec);
         if (idx >= 0) this.worldBoxes.splice(idx, 1);
         const iIdx = this.interactables.indexOf(boxMesh);
@@ -1903,6 +1908,9 @@ export class PurzaEngine {
       this.customerSpawnTimer = (7.2 + Math.random() * 5.0) / Math.max(1, boost * 0.85);
     }
 
+    this.npcAnimToggle = (this.npcAnimToggle + 1) & 1;
+    const camPos = this.camera.position;
+
     for (let i = this.customers.length - 1; i >= 0; i--) {
       const c = this.customers[i];
       let moving = false;
@@ -2003,23 +2011,29 @@ export class PurzaEngine {
         }
       }
 
-      const animState = moving
-        ? 'walk'
-        : c.state === 'pickup'
-          ? 'pickup'
-          : c.state === 'waiting_queue'
-            ? 'counter_wait'
-            : c.state === 'inspect'
-              ? 'inspect'
-              : 'idle';
-      const curSpd = moving ? c.rig.animator.getMoveSpeed(activeWalkStyle) : 0;
-      c.rig.animator.update(
-        dt,
-        animState,
-        curSpd,
-        c.boughtItems.length > 0 || c.hasVipPacking,
-        activeWalkStyle
-      );
+      const dxCam = c.pos.x - camPos.x;
+      const dzCam = c.pos.z - camPos.z;
+      const distSqCam = dxCam * dxCam + dzCam * dzCam;
+      const farAnim = distSqCam > 256;
+      if (!farAnim || (i & 1) === this.npcAnimToggle) {
+        const animState = moving
+          ? 'walk'
+          : c.state === 'pickup'
+            ? 'pickup'
+            : c.state === 'waiting_queue'
+              ? 'counter_wait'
+              : c.state === 'inspect'
+                ? 'inspect'
+                : 'idle';
+        const curSpd = moving ? c.rig.animator.getMoveSpeed(activeWalkStyle) : 0;
+        c.rig.animator.update(
+          farAnim ? dt * 2 : dt,
+          animState,
+          curSpd,
+          c.boughtItems.length > 0 || c.hasVipPacking,
+          activeWalkStyle
+        );
+      }
 
       if (c.hasVipPacking && c.rig.handHoldAnchor.children.length > 0) {
         c.rig.handHoldAnchor.updateWorldMatrix(true, false);
@@ -2227,22 +2241,25 @@ export class PurzaEngine {
     });
   }
 
-  private async buildRealWorkstationRig(
+  private buildRealWorkstationRig(
     x: number,
     desktopY: number,
     z: number,
     yaw = 0,
-    includeTower = true
-  ): Promise<THREE.Group> {
+    includeTower = true,
+    monTemplate?: THREE.Group
+  ): THREE.Group {
     const pcRig = new THREE.Group();
     pcRig.position.set(x, desktopY, z);
     pcRig.rotation.y = yaw;
     this.scene.add(pcRig);
 
-    const curvedMonitor = await createMonitor({ width: 0.78, rotationY: Math.PI });
-    curvedMonitor.position.set(0, 0, -0.02);
-    pcRig.add(curvedMonitor);
-    this.bindCurvedMonitorScreen(curvedMonitor);
+    if (monTemplate) {
+      const curvedMonitor = monTemplate.clone(true);
+      curvedMonitor.position.set(0, 0, -0.02);
+      pcRig.add(curvedMonitor);
+      this.bindCurvedMonitorScreen(curvedMonitor);
+    }
 
     this.addBox(0.64, 0.008, 0.24, this.mats.rubber, 0.04, 0.004, -0.25, false, true, pcRig);
     this.addBox(
@@ -2260,7 +2277,7 @@ export class PurzaEngine {
     this.addBox(0.065, 0.028, 0.1, this.mats.steelDark, 0.24, 0.02, -0.25, false, false, pcRig);
 
     if (includeTower) {
-      this.addBox(0.2, 0.38, 0.34, this.mats.steelDark, 0.5, 0.19, -0.02, true, true, pcRig);
+      this.addBox(0.2, 0.38, 0.34, this.mats.steelDark, 0.5, 0.19, -0.02, false, true, pcRig);
       this.addBox(
         0.015,
         0.24,
@@ -2293,12 +2310,19 @@ export class PurzaEngine {
   private async setupWorkstations(): Promise<void> {
     const [pcX, , pcZ] = this.purzaWorld.points.computer;
     this.hideLegacyCounterMonitors();
-    await Promise.all([
-      this.buildRealWorkstationRig(pcX, 1.08, pcZ, 0, true),
-      this.buildRealWorkstationRig(-11.5, 1.08, 13.0, 0, false),
-      this.buildRealWorkstationRig(-8.1, 1.08, 13.0, 0, false),
-      this.buildRealWorkstationRig(12.0, 0.95, -18.2, Math.PI, true),
-    ]);
+    const monTemplate = await createMonitor({ width: 0.78, rotationY: Math.PI });
+    if (this.disposed) return;
+    mergeStaticGroupByMaterial(monTemplate, {
+      keepPredicate: (m) =>
+        m.name.includes('Material.002') || (m.material as THREE.Material | undefined)?.name === 'Material.002',
+      castShadow: false,
+      receiveShadow: true,
+      frustumCulled: true,
+    });
+    this.buildRealWorkstationRig(pcX, 1.08, pcZ, 0, true, monTemplate);
+    this.buildRealWorkstationRig(-11.5, 1.08, 13.0, 0, false, monTemplate);
+    this.buildRealWorkstationRig(-8.1, 1.08, 13.0, 0, false, monTemplate);
+    this.buildRealWorkstationRig(12.0, 0.95, -18.2, Math.PI, true, monTemplate);
     this.updateMonitorScreens();
 
     const registerPC = (
@@ -2364,6 +2388,43 @@ export class PurzaEngine {
       const turntables = this.purzaWorld.turntables || [];
       const spots = this.purzaWorld.points.showroomSpots || [];
       const allowCast = !this.isSoftwareGl && this.quality !== 'low';
+      const envIntensity = this.gameState.showroomLightsBoost ? 1.7 : 1.25;
+
+      // Batch opaque BMW i8 sub-meshes by material once before placing onto turntables
+      const proto = gltf.scene;
+      proto.updateMatrixWorld(true);
+      const rawBox = new THREE.Box3().setFromObject(proto);
+      const rawDim = rawBox.getSize(new THREE.Vector3());
+      const rawC = rawBox.getCenter(new THREE.Vector3());
+      const ref = Math.max(rawDim.x, rawDim.y, rawDim.z) || 1;
+      const s = 4.35 / ref;
+      proto.position.set(-rawC.x * s, -rawBox.min.y * s, -rawC.z * s);
+      proto.scale.setScalar(s);
+
+      mergeStaticGroupByMaterial(proto, {
+        keepPredicate: (m) => Boolean((m.material as THREE.Material | undefined)?.transparent),
+        castShadow: allowCast,
+        receiveShadow: true,
+        frustumCulled: true,
+      });
+
+      this.showroomBmwMaterials = [];
+      const seenMat = new Set<string>();
+      proto.traverse((obj) => {
+        const m = obj as THREE.Mesh;
+        if (!m.isMesh) return;
+        const mats = Array.isArray(m.material) ? m.material : [m.material];
+        for (const mat of mats) {
+          if (!mat) continue;
+          const std = mat as THREE.MeshStandardMaterial;
+          if ('envMap' in std && !seenMat.has(std.uuid)) {
+            seenMat.add(std.uuid);
+            std.envMap = this.scene.environment;
+            std.envMapIntensity = envIntensity;
+            this.showroomBmwMaterials.push(std);
+          }
+        }
+      });
 
       const targets =
         turntables.length > 0
@@ -2371,35 +2432,14 @@ export class PurzaEngine {
           : spots.map((sp) => ({ parent: this.showroomCarsGroup, sp, local: false }));
 
       for (const { parent, sp, local } of targets) {
-        const model = gltf.scene.clone(true);
-        model.updateMatrixWorld(true);
-        const box = new THREE.Box3().setFromObject(model);
-        const dim = box.getSize(new THREE.Vector3());
-        const c = box.getCenter(new THREE.Vector3());
-        const ref = Math.max(dim.x, dim.y, dim.z) || 1;
-        const s = 4.35 / ref;
-        model.position.set(-c.x * s, -box.min.y * s, -c.z * s);
-        model.scale.setScalar(s);
-
+        const model = proto.clone(true);
         model.traverse((obj) => {
           const m = obj as THREE.Mesh;
           if (!m.isMesh) return;
           m.visible = true;
-          m.frustumCulled = false;
+          m.frustumCulled = true;
           m.castShadow = allowCast;
           m.receiveShadow = true;
-          m.geometry?.computeBoundingBox();
-          m.geometry?.computeBoundingSphere();
-          const mats = Array.isArray(m.material) ? m.material : [m.material];
-          for (const mat of mats) {
-            if (!mat) continue;
-            const std = mat as THREE.MeshStandardMaterial;
-            if ('envMap' in std) {
-              std.envMap = this.scene.environment;
-              std.envMapIntensity = Math.max(std.envMapIntensity ?? 1, 1.45);
-              std.needsUpdate = true;
-            }
-          }
         });
 
         const carGroup = new THREE.Group();
@@ -2415,7 +2455,7 @@ export class PurzaEngine {
         parent.add(carGroup);
       }
 
-      this.renderer.shadowMap.needsUpdate = true;
+      this.requestShadowUpdate();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       console.error('Showroom BMW i8 load failed:', err);
@@ -2460,7 +2500,6 @@ export class PurzaEngine {
       const plate = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.18, 0.03), mountMat);
       plate.position.set(mx, my, mz);
       plate.lookAt(mx + wallNormal.x, my, mz + wallNormal.z);
-      plate.castShadow = true;
       root.add(plate);
 
       for (const bx of [-0.06, 0.06]) {
@@ -2483,10 +2522,9 @@ export class PurzaEngine {
       armMesh.position.set(mx + ax * 0.5, my + ay * 0.5, mz + az * 0.5);
       this._cctvArmEnd.set(mx + ax, my + ay, mz + az);
       armMesh.quaternion.setFromUnitVectors(
-        new THREE.Vector3(0, 1, 0),
+        this._worldUpAxis,
         this._cctvArmEnd.clone().sub(new THREE.Vector3(mx, my, mz)).normalize()
       );
-      armMesh.castShadow = true;
       root.add(armMesh);
 
       const knuckle = new THREE.Mesh(new THREE.SphereGeometry(0.046, 12, 10), mountMat);
@@ -2499,7 +2537,6 @@ export class PurzaEngine {
 
       const body = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.135, 0.3), housingMat);
       body.position.set(0, 0.03, 0.11);
-      body.castShadow = true;
       headGroup.add(body);
 
       const hood = new THREE.Mesh(new THREE.BoxGeometry(0.175, 0.025, 0.35), hoodMat);
@@ -2742,38 +2779,68 @@ export class PurzaEngine {
     this.emitSnapshot();
   }
 
+  private requestShadowUpdate(): void {
+    if (!this.isSoftwareGl && this.quality !== 'low' && this.renderer.shadowMap.enabled) {
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+  }
+
+  private applyShowroomLights(): void {
+    const boost = Boolean(this.gameState.showroomLightsBoost);
+    this.renderer.toneMappingExposure = boost ? 1.15 : 1.04;
+    if (this.purzaWorld.hemi) {
+      this.purzaWorld.hemi.intensity = (boost ? 0.74 : 0.6) * Math.PI;
+    }
+    if (this.worldSun) {
+      this.worldSun.intensity = (boost ? 1.15 : 0.98) * Math.PI;
+    }
+    if (this.purzaWorld.plateRingMat) {
+      this.purzaWorld.plateRingMat.color.setHex(boost ? 0xff9d00 : 0xd97706);
+    }
+    const envIntensity = boost ? 1.7 : 1.25;
+    for (const mat of this.showroomBmwMaterials) {
+      mat.envMapIntensity = envIntensity;
+    }
+  }
+
   applyQuality(q: QualityPreset, emit = true): void {
     this.quality = q;
     const dpr = window.devicePixelRatio || 1;
     this.purzaWorld.setQuality(q === 'low' ? 'low' : 'high');
+    this.renderer.shadowMap.autoUpdate = false;
+
+    let targetShadowSize = 1024;
     if (this.isSoftwareGl || q === 'low') {
-      this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(dpr, 0.9));
+      this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(dpr, 0.85));
       this.renderer.shadowMap.enabled = false;
-      this.renderer.shadowMap.autoUpdate = false;
       if (this.worldSun) this.worldSun.castShadow = false;
     } else if (q === 'medium') {
-      this.renderer.setPixelRatio(Math.min(dpr, 1.25));
+      this.renderer.setPixelRatio(Math.min(dpr, 1.0));
       this.renderer.shadowMap.enabled = true;
-      this.renderer.shadowMap.autoUpdate = true;
       this.renderer.shadowMap.type = THREE.PCFShadowMap;
-      if (this.worldSun) {
-        this.worldSun.castShadow = true;
-        this.worldSun.shadow.mapSize.set(1024, 1024);
-        this.worldSun.shadow.map?.dispose();
-        this.worldSun.shadow.map = null;
-      }
+      this.shadowRefreshInterval = 0.25; // 4 Hz smart cadence
+      targetShadowSize = 1024;
+      if (this.worldSun) this.worldSun.castShadow = true;
     } else {
-      this.renderer.setPixelRatio(Math.min(dpr, 1.5));
+      this.renderer.setPixelRatio(Math.min(dpr, 1.35));
       this.renderer.shadowMap.enabled = true;
-      this.renderer.shadowMap.autoUpdate = true;
-      this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-      if (this.worldSun) {
-        this.worldSun.castShadow = true;
-        this.worldSun.shadow.mapSize.set(2048, 2048);
-        this.worldSun.shadow.map?.dispose();
-        this.worldSun.shadow.map = null;
-      }
+      this.renderer.shadowMap.type = THREE.PCFShadowMap;
+      this.shadowRefreshInterval = 0.10; // 10 Hz crisp cadence
+      targetShadowSize = 2048;
+      if (this.worldSun) this.worldSun.castShadow = true;
     }
+
+    if (
+      this.worldSun &&
+      this.worldSun.castShadow &&
+      (this.worldSun.shadow.mapSize.x !== targetShadowSize ||
+        this.worldSun.shadow.mapSize.y !== targetShadowSize)
+    ) {
+      this.worldSun.shadow.mapSize.set(targetShadowSize, targetShadowSize);
+      this.worldSun.shadow.map?.dispose();
+      this.worldSun.shadow.map = null;
+    }
+
     const allowCast = !this.isSoftwareGl && q !== 'low';
     this.showroomCarsGroup?.traverse((obj) => {
       const m = obj as THREE.Mesh;
@@ -2786,7 +2853,7 @@ export class PurzaEngine {
         if (m.isMesh) m.castShadow = allowCast;
       });
     }
-    this.renderer.shadowMap.needsUpdate = true;
+    this.requestShadowUpdate();
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     if (emit) this.emitSnapshot();
   }
@@ -3102,9 +3169,7 @@ export class PurzaEngine {
 
   toggleShowroomLights(): void {
     this.gameState.showroomLightsBoost = !this.gameState.showroomLightsBoost;
-    if (this.showroomFillLight) {
-      this.showroomFillLight.intensity = this.gameState.showroomLightsBoost ? 18 : 7;
-    }
+    this.applyShowroomLights();
     this.save();
     SFX.beep();
     this.cb.onToast(
@@ -3641,7 +3706,7 @@ export class PurzaEngine {
 
     this.fpsFrames++;
     this.fpsAccum += dt;
-    if (this.fpsAccum >= 0.45) {
+    if (this.fpsAccum >= 0.65) {
       this.fps = Math.round(this.fpsFrames / this.fpsAccum);
       this.fpsFrames = 0;
       this.fpsAccum = 0;
@@ -3781,6 +3846,30 @@ export class PurzaEngine {
     const ttMult = this.gameState.turntableSpeedMult ?? 1;
     for (const tt of this.purzaWorld.turntables || []) {
       tt.group.rotation.y += dt * (tt.spot.speed ?? 0.35) * ttMult;
+    }
+
+    // Distance-cull far shelf part groups (~10 Hz check)
+    this.shelfCullAccum += dt;
+    if (this.shelfCullAccum >= 0.14) {
+      this.shelfCullAccum = 0;
+      const maxShelfDistSq = this.quality === 'low' ? 17 * 17 : 25 * 25;
+      const cx = this.camera.position.x;
+      const cz = this.camera.position.z;
+      for (const id in this.shelfSlots) {
+        const s = this.shelfSlots[id];
+        const dx = cx - s.worldPos.x;
+        const dz = cz - s.worldPos.z;
+        s.itemsGroup.visible = dx * dx + dz * dz < maxShelfDistSq;
+      }
+    }
+
+    // Smart cadenced shadow map refresh (eliminates per-frame shadow depth re-render!)
+    if (!this.isSoftwareGl && this.quality !== 'low' && this.renderer.shadowMap.enabled) {
+      this.shadowRefreshAccum += dt;
+      if (this.shadowRefreshAccum >= this.shadowRefreshInterval) {
+        this.shadowRefreshAccum = 0;
+        this.renderer.shadowMap.needsUpdate = true;
+      }
     }
 
     this.purzaWorld.update(this.camera);

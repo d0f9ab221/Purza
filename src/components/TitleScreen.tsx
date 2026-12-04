@@ -7,7 +7,7 @@ interface TitleScreenProps {
   onToggleFullscreen: () => void;
 }
 
-export const TitleScreen: React.FC<TitleScreenProps> = ({
+export const TitleScreen: React.FC<TitleScreenProps> = React.memo(({
   visible,
   isFullscreen,
   onStart,
@@ -63,7 +63,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           </svg>
         </div>
 
-        <span className="stage-badge">PurzaBazaar • HD 50 FPS Edition</span>
+        <span className="stage-badge">PurzaBazaar • HD 60 FPS Edition</span>
         <p className="title-sub">
           Full 3D Auto Parts Store chalayein: Counter 3 PC se wholesale stock aur 32+ online marketing orders
           Delivery Truck par dispatch karein, shelves bharein, aur Auto Cashier + Worker manage karein!
@@ -89,4 +89,4 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       </div>
     </div>
   );
-};
+});

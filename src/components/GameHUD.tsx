@@ -11,7 +11,7 @@ interface GameHUDProps {
   onTogglePhone: () => void;
 }
 
-export const GameHUD: React.FC<GameHUDProps> = ({
+export const GameHUD: React.FC<GameHUDProps> = React.memo(({
   snapshot,
   engine,
   onOpenSettings,
@@ -290,4 +290,4 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       </button>
     </div>
   );
-};
+});

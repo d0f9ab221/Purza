@@ -22,6 +22,9 @@ export interface PurzaWorldInstance {
   isBlocked: (x: number, z: number, r?: number) => boolean;
   shelves: PurzaShelfSpec[];
   turntables: Array<{ group: THREE.Group; spot: PurzaShowroomSpot }>;
+  hemi: THREE.HemisphereLight;
+  sun: THREE.DirectionalLight;
+  plateRingMat: THREE.MeshBasicMaterial;
   update: (camera: THREE.Camera) => void;
   setQuality: (q: 'low' | 'high') => void;
   makePart: (id: string) => THREE.Group;
@@ -41,7 +44,7 @@ declare module './purzaWorld.js' {
   export function createPurzaWorld(
     R: THREE.WebGLRenderer,
     scene: THREE.Scene,
-    options?: { stock?: boolean }
+    options?: { stock?: boolean; envMap?: THREE.Texture | null }
   ): PurzaWorldInstance;
 }
 

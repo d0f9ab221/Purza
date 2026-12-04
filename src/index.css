@@ -1846,8 +1846,7 @@ input[type="range"] {
   position: fixed;
   inset: 0;
   z-index: 42;
-  background: rgba(2, 6, 23, 0.42);
-  backdrop-filter: blur(2.5px);
+  background: rgba(2, 6, 23, 0.72);
   display: flex;
   align-items: center;
   justify-content: center;

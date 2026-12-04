@@ -41,7 +41,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 className={`seg-btn ${quality === q ? 'active' : ''}`}
                 onClick={() => engine?.applyQuality(q)}
               >
-                {q === 'low' ? 'Low' : q === 'medium' ? 'HD 50FPS' : 'Ultra'}
+                {q === 'low' ? 'Low' : q === 'medium' ? 'HD 60FPS' : 'Ultra'}
               </button>
             ))}
           </div>
