@@ -329,6 +329,13 @@ export class PurzaEngine {
   private showroomCarsGroup: THREE.Group;
   private showroomBmwMaterials: THREE.MeshStandardMaterial[] = [];
 
+  // Ambient zero-lag road pass-by car (Dodge Charger)
+  private roadTrafficCar: THREE.Group | null = null;
+  private roadCarActive = false;
+  private roadCarPauseTimer = 0;
+  private roadCarDir: 1 | -1 = -1;
+  private roadCarSpeed = 14.5;
+
   // NPCs
   private mainCounterX: number;
   private mainCounterZ: number;
@@ -543,6 +550,7 @@ export class PurzaEngine {
     this.scene.add(this.showroomCarsGroup);
     this.applyShowroomLights();
     void this.loadShowroomBmwI8Cars();
+    void this.loadRoadTrafficCar();
 
     // 4. Seed 32 Online Marketing Orders (completely separated from wholesaleOrders!)
     this.seedMarketingOrders();
@@ -2463,6 +2471,124 @@ export class PurzaEngine {
     }
   }
 
+  private async loadRoadTrafficCar(): Promise<void> {
+    try {
+      const res = await fetch('/assets/aistudio/dodgeChargerByDavidSirera4b80hRVxqvvModel_d8e6dfa2.js');
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status} while loading Dodge Charger asset`);
+      }
+      const text = await res.text();
+      if (this.disposed) return;
+
+      const dataIdx = text.indexOf('DATA');
+      if (dataIdx < 0) throw new Error('Dodge Charger GLB DATA payload not found');
+      const eqIdx = text.indexOf('=', dataIdx);
+      if (eqIdx < 0) throw new Error('Dodge Charger GLB DATA assignment not found');
+      let qStart = eqIdx + 1;
+      while (qStart < text.length && /\s/.test(text[qStart])) qStart++;
+      const quote = text[qStart];
+      if (quote !== '"' && quote !== "'") {
+        throw new Error('Dodge Charger GLB DATA quote delimiter not found');
+      }
+      const b64Start = qStart + 1;
+      const b64End = text.indexOf(quote, b64Start);
+      if (b64End < 0) throw new Error('Dodge Charger GLB DATA payload unterminated');
+
+      const binStr = atob(text.slice(b64Start, b64End));
+      const bytes = new Uint8Array(binStr.length);
+      for (let i = 0; i < binStr.length; i++) {
+        bytes[i] = binStr.charCodeAt(i);
+      }
+
+      const loader = new GLTFLoader();
+      const gltf = await loader.parseAsync(bytes.buffer, '');
+      if (this.disposed) return;
+
+      const proto = gltf.scene;
+      proto.updateMatrixWorld(true);
+      const rawBox = new THREE.Box3().setFromObject(proto);
+      const rawDim = rawBox.getSize(new THREE.Vector3());
+      const rawC = rawBox.getCenter(new THREE.Vector3());
+      const ref = Math.max(rawDim.x, rawDim.y, rawDim.z) || 1;
+      const s = 4.65 / ref;
+      proto.position.set(-rawC.x * s, -rawBox.min.y * s, -rawC.z * s);
+      proto.scale.setScalar(s);
+
+      // Collapse all wheel & body sub-meshes into minimal batched draw calls, zero shadows
+      mergeStaticGroupByMaterial(proto, {
+        castShadow: false,
+        receiveShadow: false,
+        frustumCulled: true,
+      });
+
+      proto.traverse((obj) => {
+        const m = obj as THREE.Mesh;
+        if (!m.isMesh) return;
+        m.castShadow = false;
+        m.receiveShadow = false;
+        m.frustumCulled = true;
+        const mats = Array.isArray(m.material) ? m.material : [m.material];
+        for (const mat of mats) {
+          if (!mat) continue;
+          const std = mat as THREE.MeshStandardMaterial;
+          if ('envMap' in std) {
+            std.envMap = this.scene.environment;
+            std.envMapIntensity = 1.15;
+          }
+          if (std.name === 'red_light' && 'emissive' in std) {
+            std.emissive.setHex(0xef4444);
+            std.emissiveIntensity = 1.65;
+          }
+        }
+      });
+
+      const group = new THREE.Group();
+      group.name = 'road_dodge_charger';
+      group.add(proto);
+
+      // First pass starts near showroom view on store-side lane driving left (-X), then disappears ahead
+      this.roadCarDir = -1;
+      this.roadCarSpeed = 14.5;
+      this.roadCarActive = true;
+      this.roadCarPauseTimer = 0;
+      group.position.set(28, -0.008, 45.4);
+      group.rotation.y = -Math.PI / 2;
+      group.visible = true;
+
+      this.roadTrafficCar = group;
+      this.scene.add(group);
+    } catch (err) {
+      console.error('Road Dodge Charger load failed:', err);
+    }
+  }
+
+  private updateRoadTrafficCar(dt: number): void {
+    const car = this.roadTrafficCar;
+    if (!car) return;
+    if (this.roadCarActive) {
+      car.position.x += this.roadCarDir * this.roadCarSpeed * dt;
+      if ((this.roadCarDir < 0 && car.position.x < -94) || (this.roadCarDir > 0 && car.position.x > 94)) {
+        this.roadCarActive = false;
+        car.visible = false;
+        this.roadCarPauseTimer = 2.0 + Math.random() * 2.2;
+      }
+    } else {
+      this.roadCarPauseTimer -= dt;
+      if (this.roadCarPauseTimer <= 0) {
+        this.roadCarDir = this.roadCarDir === -1 ? 1 : -1;
+        this.roadCarSpeed = 13.5 + Math.random() * 4.5;
+        car.position.set(
+          this.roadCarDir > 0 ? -94 : 94,
+          -0.008,
+          this.roadCarDir > 0 ? 50.6 : 45.4
+        );
+        car.rotation.y = this.roadCarDir > 0 ? Math.PI / 2 : -Math.PI / 2;
+        car.visible = true;
+        this.roadCarActive = true;
+      }
+    }
+  }
+
   // =========================================================
   // CCTV RIGS & HARDWARE-SCISSOR RENDERING
   // =========================================================
@@ -3848,6 +3974,8 @@ export class PurzaEngine {
       tt.group.rotation.y += dt * (tt.spot.speed ?? 0.35) * ttMult;
     }
 
+    this.updateRoadTrafficCar(dt);
+
     // Distance-cull far shelf part groups (~10 Hz check)
     this.shelfCullAccum += dt;
     if (this.shelfCullAccum >= 0.14) {
@@ -3903,6 +4031,13 @@ export class PurzaEngine {
     this.cashierRig?.animator.dispose();
     this.workerRig?.animator.dispose();
     this.customers.forEach((c) => c.rig.animator.dispose());
+    this.roadTrafficCar?.traverse((obj) => {
+      const m = obj as THREE.Mesh;
+      if (!m.isMesh) return;
+      m.geometry.dispose();
+      const mats = Array.isArray(m.material) ? m.material : [m.material];
+      mats.forEach((mat) => mat?.dispose());
+    });
     this.thumbStudio.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.host) {
