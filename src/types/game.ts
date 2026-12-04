@@ -1,0 +1,191 @@
+export type QualityPreset = 'low' | 'medium' | 'high';
+
+export type W11AppId =
+  | 'home'
+  | 'catalog'
+  | 'cart'
+  | 'orders'
+  | 'pricing'
+  | 'analytics'
+  | 'glb'
+  | 'cctv'
+  | 'staff'
+  | 'calc'
+  | 'notepad';
+
+export interface PartConfig {
+  id: string;
+  name: string;
+  cat: string;
+  rack: string;
+  side: number;
+  tier: number;
+  slotX: number;
+  wholesale: number;
+  sell: number;
+  maxStock: number;
+  boxQty: number;
+  glb: {
+    file: string;
+    scale: number;
+    rotY: number;
+  };
+}
+
+export interface CharacterSlot {
+  id: string;
+  name: string;
+  role: 'Customer' | 'Cashier' | 'Worker';
+  shirt: number;
+  skin: number;
+  isExtra?: boolean;
+}
+
+export interface ClipRoles {
+  walk1?: string | null;
+  walk2?: string | null;
+  pick?: string | null;
+  wait?: string | null;
+}
+
+export interface GLBClipInfo {
+  name: string;
+  duration: number;
+  trackCount: number;
+  boundTracks: number;
+  movingTracks: number;
+}
+
+export interface OnlineCustomer {
+  name: string;
+  city: string;
+  avatarBg: string;
+  face: string;
+}
+
+export interface MarketingOrderItem {
+  partId: string;
+  qty: number;
+  price: number;
+}
+
+export interface MarketingOrder {
+  id: string;
+  customer: OnlineCustomer;
+  items: MarketingOrderItem[];
+  total: number;
+  status: 'Ready to Load' | 'Pending Online Order' | 'In Transit' | 'Delivered';
+  eta: number;
+}
+
+export interface WholesaleOrderItem {
+  partId: string;
+  qty: number;
+}
+
+export interface WholesaleOrder {
+  id: string;
+  items: WholesaleOrderItem[];
+  eta: number;
+  totalEta: number;
+  status: string;
+}
+
+export interface CartItem {
+  partId: string;
+  qty: number;
+}
+
+export interface MarketingCampaign {
+  id: string;
+  name: string;
+  channel: string;
+  cost: number;
+  multiplier: number;
+  remainingSec: number;
+  totalSec: number;
+  ordersGenerated: number;
+  reach: number;
+}
+
+export interface GameState {
+  cash: number;
+  day: number;
+  dayTime: number;
+  rating: number;
+  xp: number;
+  level: number;
+  todaySales: number;
+  todayProfit: number;
+  todayCustomers: number;
+  todayLost: number;
+  autoCashier: boolean;
+  autoWorker: boolean;
+  workerUseBuiltinAnim: boolean;
+  turntableSpeedMult: number;
+  showroomLightsBoost: boolean;
+  marketingReachTotal: number;
+  activeCampaigns: MarketingCampaign[];
+  extraCustomerSlots: CharacterSlot[];
+  charClipMap: Record<string, ClipRoles>;
+  stock: Record<string, number>;
+  prices: Record<string, number>;
+}
+
+export interface BillingItemUI {
+  partId: string;
+  name: string;
+  price: number;
+  scanned: boolean;
+}
+
+export interface BillingSession {
+  custId: number;
+  items: BillingItemUI[];
+  total: number;
+  gaveCash: number;
+  changeReturned: number;
+}
+
+export interface GLBSlotRuntimeInfo {
+  customName: string | null;
+  animMode: string;
+  clips: GLBClipInfo[];
+  clipRoles: ClipRoles;
+}
+
+export interface CCTVTelemetrySnapshot {
+  selectedCam: number;
+  autoSweep: boolean;
+  clockTag: string;
+  panDeg: number;
+  zoomFov: number;
+  defaultFov: number;
+  customerCount: number;
+  zone: string;
+  camId: string;
+}
+
+export interface GameSnapshot {
+  gameStarted: boolean;
+  isFullscreen: boolean;
+  isMuted: boolean;
+  quality: QualityPreset;
+  sensitivity: number;
+  fps: number;
+  phoneOpen: boolean;
+  gameState: GameState;
+  heldBox: { partId: string; partName: string; qty: number } | null;
+  interactLabel: string | null;
+  marketingOrders: MarketingOrder[];
+  wholesaleOrders: WholesaleOrder[];
+  truckActive: boolean;
+  truckPhase: 'idle' | 'dispatch' | 'return';
+  pcCart: CartItem[];
+  thumbnails: Record<string, string>;
+  glbInfo: Record<string, GLBSlotRuntimeInfo>;
+  allCharSlots: CharacterSlot[];
+  billingSession: BillingSession | null;
+  cctv: CCTVTelemetrySnapshot;
+  notes: string;
+}

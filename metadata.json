@@ -1,0 +1,6 @@
+{
+  "name": "PurzaBazaar — Car Spare Parts Store Simulator",
+  "description": "Mobile-first first-person 3D Car Spare Parts Store Simulator built with Three.js.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

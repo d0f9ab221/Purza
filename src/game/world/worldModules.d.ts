@@ -1,0 +1,53 @@
+import type * as THREE from 'three';
+
+export interface PurzaShelfSpec {
+  section: string;
+  x: number;
+  z: number;
+  length: number;
+  levels: [number, number, number];
+  sides: [number, number];
+}
+
+export interface PurzaShowroomSpot {
+  x: number;
+  y: number;
+  z: number;
+  ry: number;
+  speed?: number;
+}
+
+export interface PurzaWorldInstance {
+  solids: Array<[number, number, number, number]>;
+  isBlocked: (x: number, z: number, r?: number) => boolean;
+  shelves: PurzaShelfSpec[];
+  turntables: Array<{ group: THREE.Group; spot: PurzaShowroomSpot }>;
+  update: (camera: THREE.Camera) => void;
+  setQuality: (q: 'low' | 'high') => void;
+  makePart: (id: string) => THREE.Group;
+  spawn: { x: number; y: number; z: number; yaw: number };
+  points: {
+    entrance: [number, number];
+    counters: Array<[number, number]>;
+    computer: [number, number, number];
+    delivery: [number, number];
+    workshopBays: Array<[number, number]>;
+    showroomSpots: PurzaShowroomSpot[];
+  };
+}
+
+declare module './purzaWorld.js' {
+  export type { PurzaShelfSpec, PurzaWorldInstance };
+  export function createPurzaWorld(
+    R: THREE.WebGLRenderer,
+    scene: THREE.Scene,
+    options?: { stock?: boolean }
+  ): PurzaWorldInstance;
+}
+
+declare module './monitorModel.js' {
+  export function createMonitor(options?: {
+    width?: number;
+    rotationY?: number;
+  }): Promise<THREE.Group>;
+}
