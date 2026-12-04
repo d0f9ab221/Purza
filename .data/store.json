@@ -1,31 +1,31 @@
 {
   "save": {
-    "cash": 623000,
+    "cash": 627400,
     "day": 1,
-    "timeMins": 1084,
-    "rating": 4.780000000000001,
-    "xp": 805,
+    "timeMins": 1212,
+    "rating": 4.660000000000002,
+    "xp": 820,
     "level": 5,
-    "todayCustomers": 24,
-    "todaySales": 580600,
-    "todayProfit": 189070,
+    "todayCustomers": 25,
+    "todaySales": 585000,
+    "todayProfit": 190270,
     "autoCashier": true,
     "autoWorker": true,
     "stock": {
       "oil_filter": 0,
-      "air_filter": 2,
+      "air_filter": 1,
       "spark_plug": 0,
       "brake_disc": 0,
-      "shock_absorber": 2,
+      "shock_absorber": 1,
       "radiator": 3,
       "engine": 0,
-      "headlight": 1,
+      "headlight": 0,
       "tyre": 0,
-      "alloy_rim": 1,
+      "alloy_rim": 0,
       "battery": 1,
-      "steering_wheel": 1,
-      "silencer": 2,
-      "bumper": 1,
+      "steering_wheel": 0,
+      "silencer": 1,
+      "bumper": 0,
       "car_door": 0,
       "seat": 0
     },
@@ -48,7 +48,7 @@
       "seat": 12600
     },
     "notes": "Purza Point Daily Notes:\n- Subah low stock check karein\n- Counter 3 PC se wholesale boxes order karein\n- Online marketing orders Delivery Truck par load karke dispatch karein\n- Auto Cashier & Worker status verify karein",
-    "updatedAt": "2026-12-04T21:46:21.408Z"
+    "updatedAt": "2026-12-04T21:55:40.958Z"
   },
   "orders": [
     {

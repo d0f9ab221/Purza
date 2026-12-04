@@ -329,12 +329,37 @@ export class PurzaEngine {
   private showroomCarsGroup: THREE.Group;
   private showroomBmwMaterials: THREE.MeshStandardMaterial[] = [];
 
-  // Ambient zero-lag road pass-by car (Dodge Charger)
-  private roadTrafficCar: THREE.Group | null = null;
-  private roadCarActive = false;
-  private roadCarPauseTimer = 0;
-  private roadCarDir: 1 | -1 = -1;
-  private roadCarSpeed = 14.5;
+  // Ambient zero-lag road traffic cars (Dodge Charger, Police Car, Mazda RX-7, Lamborghini Aventador)
+  private roadCarPool: Array<{
+    id: string;
+    group: THREE.Group;
+    wheels: Array<{ pivot: THREE.Group; radius: number }>;
+    inUse: boolean;
+  }> = [];
+  private roadLanes: Array<{
+    z: number;
+    dir: 1 | -1;
+    carIdx: number;
+    speed: number;
+    pauseTimer: number;
+  }> = [
+    { z: 45.4, dir: -1, carIdx: -1, speed: 14.5, pauseTimer: 0 },
+    { z: 50.6, dir: 1, carIdx: -1, speed: 15.5, pauseTimer: 0.6 },
+  ];
+  private roadCarCursor = 0;
+
+  // Lightweight roadside pedestrians on one side of the road (zero shadows, zero physics)
+  private cheapRoadWalkers: Array<{
+    group: THREE.Group;
+    legL: THREE.Group;
+    legR: THREE.Group;
+    armL: THREE.Group;
+    armR: THREE.Group;
+    dir: 1 | -1;
+    speed: number;
+    phase: number;
+  }> = [];
+  private cheapWalkerDisposables: Array<{ dispose: () => void }> = [];
 
   // NPCs
   private mainCounterX: number;
@@ -545,12 +570,13 @@ export class PurzaEngine {
     this.scene.add(this.deliveryTruckGroup);
     this.refreshDeliveryTruckInWorld();
 
-    // 3b. Showroom BMW i8 Display Cars (direct local GLB module parsed with app Three.js instance)
+    // 3b. Showroom BMW i8 Display Cars & Ambient Road Traffic + Roadside Walkers
     this.showroomCarsGroup = new THREE.Group();
     this.scene.add(this.showroomCarsGroup);
     this.applyShowroomLights();
     void this.loadShowroomBmwI8Cars();
-    void this.loadRoadTrafficCar();
+    void this.loadRoadTrafficCars();
+    this.setupCheapRoadWalkers();
 
     // 4. Seed 32 Online Marketing Orders (completely separated from wholesaleOrders!)
     this.seedMarketingOrders();
@@ -2471,28 +2497,83 @@ export class PurzaEngine {
     }
   }
 
-  private async loadRoadTrafficCar(): Promise<void> {
-    try {
-      const res = await fetch('/assets/aistudio/dodgeChargerByDavidSirera4b80hRVxqvvModel_d8e6dfa2.js');
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status} while loading Dodge Charger asset`);
+  private async loadRoadTrafficCars(): Promise<void> {
+    const specs = [
+      {
+        id: 'dodge_charger',
+        url: '/assets/aistudio/dodgeChargerByDavidSirera4b80hRVxqvvModel_d8e6dfa2.js',
+        targetLen: 4.65,
+      },
+      {
+        id: 'police_car',
+        url: '/assets/aistudio/policeCarByQuaterniusBwwnUrWGmVModel_de7ed975.js',
+        targetLen: 4.45,
+      },
+      {
+        id: 'mazda_rx7',
+        url: '/assets/aistudio/mazdaRX7ByIvOfficialSnIoWlh7S2Model_c6ac2c15.js',
+        targetLen: 4.35,
+      },
+      {
+        id: 'lambo_aventador',
+        url: '/assets/aistudio/cARModelByIgnitionLabs5zUWP5UsLgModel_8e96fddc.js',
+        targetLen: 4.65,
+      },
+    ];
+
+    const results = await Promise.allSettled(
+      specs.map((spec) => this.buildRoadTrafficCar(spec.id, spec.url, spec.targetLen))
+    );
+    if (this.disposed) return;
+
+    for (const r of results) {
+      if (r.status === 'fulfilled' && r.value) {
+        r.value.group.visible = false;
+        this.scene.add(r.value.group);
+        this.roadCarPool.push(r.value);
       }
+    }
+
+    if (this.roadCarPool.length === 0) return;
+
+    // Immediately launch cars on both lanes so player sees two-way traffic with spinning wheels
+    const lane0CarIdx = 0;
+    this.assignRoadLaneCar(0, lane0CarIdx, 24, 14.5);
+
+    if (this.roadCarPool.length > 1) {
+      const lane1CarIdx = 1;
+      this.assignRoadLaneCar(1, lane1CarIdx, -36, 15.8);
+    }
+    this.roadCarCursor = Math.min(2, this.roadCarPool.length) % this.roadCarPool.length;
+  }
+
+  private async buildRoadTrafficCar(
+    id: string,
+    url: string,
+    targetLen: number
+  ): Promise<{
+    id: string;
+    group: THREE.Group;
+    wheels: Array<{ pivot: THREE.Group; radius: number }>;
+    inUse: boolean;
+  } | null> {
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`HTTP ${res.status} while loading ${id}`);
       const text = await res.text();
-      if (this.disposed) return;
+      if (this.disposed) return null;
 
       const dataIdx = text.indexOf('DATA');
-      if (dataIdx < 0) throw new Error('Dodge Charger GLB DATA payload not found');
+      if (dataIdx < 0) throw new Error(`${id} GLB DATA payload not found`);
       const eqIdx = text.indexOf('=', dataIdx);
-      if (eqIdx < 0) throw new Error('Dodge Charger GLB DATA assignment not found');
+      if (eqIdx < 0) throw new Error(`${id} GLB DATA assignment not found`);
       let qStart = eqIdx + 1;
       while (qStart < text.length && /\s/.test(text[qStart])) qStart++;
       const quote = text[qStart];
-      if (quote !== '"' && quote !== "'") {
-        throw new Error('Dodge Charger GLB DATA quote delimiter not found');
-      }
+      if (quote !== '"' && quote !== "'") throw new Error(`${id} GLB DATA quote delimiter not found`);
       const b64Start = qStart + 1;
       const b64End = text.indexOf(quote, b64Start);
-      if (b64End < 0) throw new Error('Dodge Charger GLB DATA payload unterminated');
+      if (b64End < 0) throw new Error(`${id} GLB DATA payload unterminated`);
 
       const binStr = atob(text.slice(b64Start, b64End));
       const bytes = new Uint8Array(binStr.length);
@@ -2502,7 +2583,7 @@ export class PurzaEngine {
 
       const loader = new GLTFLoader();
       const gltf = await loader.parseAsync(bytes.buffer, '');
-      if (this.disposed) return;
+      if (this.disposed) return null;
 
       const proto = gltf.scene;
       proto.updateMatrixWorld(true);
@@ -2510,18 +2591,51 @@ export class PurzaEngine {
       const rawDim = rawBox.getSize(new THREE.Vector3());
       const rawC = rawBox.getCenter(new THREE.Vector3());
       const ref = Math.max(rawDim.x, rawDim.y, rawDim.z) || 1;
-      const s = 4.65 / ref;
+      const s = targetLen / ref;
+
+      const carRoot = new THREE.Group();
+      carRoot.name = `road_${id}`;
       proto.position.set(-rawC.x * s, -rawBox.min.y * s, -rawC.z * s);
       proto.scale.setScalar(s);
+      carRoot.add(proto);
+      carRoot.updateMatrixWorld(true);
 
-      // Collapse all wheel & body sub-meshes into minimal batched draw calls, zero shadows
+      // Extract wheel objects cleanly without descending into a wheel's own sub-meshes
+      const wheelObjs: THREE.Object3D[] = [];
+      const isWheelName = (name: string) => /wheel|^circle/i.test(name);
+      const collectWheels = (node: THREE.Object3D) => {
+        for (let i = 0; i < node.children.length; i++) {
+          const ch = node.children[i];
+          if (isWheelName(ch.name)) {
+            wheelObjs.push(ch);
+          } else {
+            collectWheels(ch);
+          }
+        }
+      };
+      collectWheels(proto);
+
+      const wheels: Array<{ pivot: THREE.Group; radius: number }> = [];
+      for (const wObj of wheelObjs) {
+        const wb = new THREE.Box3().setFromObject(wObj);
+        if (wb.isEmpty()) continue;
+        const wc = wb.getCenter(new THREE.Vector3());
+        const radius = Math.max((wb.max.y - wb.min.y) * 0.5, 0.24);
+        const pivot = new THREE.Group();
+        pivot.position.copy(wc);
+        carRoot.add(pivot);
+        pivot.attach(wObj);
+        wheels.push({ pivot, radius });
+      }
+
+      // Statically batch remaining body/chassis meshes by material (minimal draw calls, zero shadows)
       mergeStaticGroupByMaterial(proto, {
         castShadow: false,
         receiveShadow: false,
         frustumCulled: true,
       });
 
-      proto.traverse((obj) => {
+      carRoot.traverse((obj) => {
         const m = obj as THREE.Mesh;
         if (!m.isMesh) return;
         m.castShadow = false;
@@ -2535,57 +2649,196 @@ export class PurzaEngine {
             std.envMap = this.scene.environment;
             std.envMapIntensity = 1.15;
           }
-          if (std.name === 'red_light' && 'emissive' in std) {
-            std.emissive.setHex(0xef4444);
-            std.emissiveIntensity = 1.65;
+          if ('emissive' in std) {
+            if (std.name === 'red_light' || std.name === 'TailLights' || std.name === 'Emission.001') {
+              std.emissive.setHex(0xef4444);
+              std.emissiveIntensity = 1.6;
+            } else if (std.name === 'Headlights' || std.name === 'WhiteLights') {
+              std.emissive.setHex(0xfef9c3);
+              std.emissiveIntensity = 1.4;
+            } else if (std.name === 'BlueLights') {
+              std.emissive.setHex(0x3b82f6);
+              std.emissiveIntensity = 2.0;
+            }
           }
         }
       });
 
-      const group = new THREE.Group();
-      group.name = 'road_dodge_charger';
-      group.add(proto);
-
-      // First pass starts near showroom view on store-side lane driving left (-X), then disappears ahead
-      this.roadCarDir = -1;
-      this.roadCarSpeed = 14.5;
-      this.roadCarActive = true;
-      this.roadCarPauseTimer = 0;
-      group.position.set(28, -0.008, 45.4);
-      group.rotation.y = -Math.PI / 2;
-      group.visible = true;
-
-      this.roadTrafficCar = group;
-      this.scene.add(group);
+      return { id, group: carRoot, wheels, inUse: false };
     } catch (err) {
-      console.error('Road Dodge Charger load failed:', err);
+      console.error(`Road car ${id} load failed:`, err);
+      return null;
     }
   }
 
-  private updateRoadTrafficCar(dt: number): void {
-    const car = this.roadTrafficCar;
-    if (!car) return;
-    if (this.roadCarActive) {
-      car.position.x += this.roadCarDir * this.roadCarSpeed * dt;
-      if ((this.roadCarDir < 0 && car.position.x < -94) || (this.roadCarDir > 0 && car.position.x > 94)) {
-        this.roadCarActive = false;
-        car.visible = false;
-        this.roadCarPauseTimer = 2.0 + Math.random() * 2.2;
+  private assignRoadLaneCar(laneIdx: number, carIdx: number, startX: number, speed: number): void {
+    const lane = this.roadLanes[laneIdx];
+    const car = this.roadCarPool[carIdx];
+    if (!lane || !car) return;
+    car.inUse = true;
+    lane.carIdx = carIdx;
+    lane.speed = speed;
+    lane.pauseTimer = 0;
+    car.group.position.set(startX, -0.008, lane.z);
+    car.group.rotation.y = lane.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
+    car.group.visible = true;
+  }
+
+  private updateRoadTrafficCars(dt: number): void {
+    if (this.roadCarPool.length === 0) return;
+    for (let li = 0; li < this.roadLanes.length; li++) {
+      const lane = this.roadLanes[li];
+      if (lane.carIdx >= 0) {
+        const car = this.roadCarPool[lane.carIdx];
+        const moveDist = lane.speed * dt;
+        car.group.position.x += lane.dir * moveDist;
+        for (let wi = 0; wi < car.wheels.length; wi++) {
+          const w = car.wheels[wi];
+          w.pivot.rotation.x += moveDist / w.radius;
+        }
+        if (
+          (lane.dir < 0 && car.group.position.x < -94) ||
+          (lane.dir > 0 && car.group.position.x > 94)
+        ) {
+          car.group.visible = false;
+          car.inUse = false;
+          lane.carIdx = -1;
+          lane.pauseTimer = 1.0 + Math.random() * 1.4;
+        }
+      } else {
+        lane.pauseTimer -= dt;
+        if (lane.pauseTimer <= 0) {
+          let chosenIdx = -1;
+          for (let k = 0; k < this.roadCarPool.length; k++) {
+            const probe = (this.roadCarCursor + k) % this.roadCarPool.length;
+            if (!this.roadCarPool[probe].inUse) {
+              chosenIdx = probe;
+              this.roadCarCursor = (probe + 1) % this.roadCarPool.length;
+              break;
+            }
+          }
+          if (chosenIdx >= 0) {
+            this.assignRoadLaneCar(
+              li,
+              chosenIdx,
+              lane.dir > 0 ? -94 : 94,
+              13.5 + Math.random() * 4.5
+            );
+          } else {
+            lane.pauseTimer = 0.5;
+          }
+        }
       }
-    } else {
-      this.roadCarPauseTimer -= dt;
-      if (this.roadCarPauseTimer <= 0) {
-        this.roadCarDir = this.roadCarDir === -1 ? 1 : -1;
-        this.roadCarSpeed = 13.5 + Math.random() * 4.5;
-        car.position.set(
-          this.roadCarDir > 0 ? -94 : 94,
-          -0.008,
-          this.roadCarDir > 0 ? 50.6 : 45.4
-        );
-        car.rotation.y = this.roadCarDir > 0 ? Math.PI / 2 : -Math.PI / 2;
-        car.visible = true;
-        this.roadCarActive = true;
+    }
+  }
+
+  private setupCheapRoadWalkers(): void {
+    const torsoGeo = new THREE.BoxGeometry(0.42, 0.56, 0.24);
+    const headGeo = new THREE.BoxGeometry(0.26, 0.27, 0.26);
+    const hairGeo = new THREE.BoxGeometry(0.275, 0.09, 0.275);
+    const armGeo = new THREE.BoxGeometry(0.14, 0.5, 0.14);
+    const legGeo = new THREE.BoxGeometry(0.17, 0.66, 0.18);
+    armGeo.translate(0, -0.22, 0);
+    legGeo.translate(0, -0.33, 0);
+
+    const pantsMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
+    const hairMat = new THREE.MeshLambertMaterial({ color: 0x171717 });
+    const skinMats = [
+      new THREE.MeshLambertMaterial({ color: 0xf1c27d }),
+      new THREE.MeshLambertMaterial({ color: 0xd9a066 }),
+      new THREE.MeshLambertMaterial({ color: 0xe0ac69 }),
+      new THREE.MeshLambertMaterial({ color: 0xc68642 }),
+    ];
+    const shirtColors = [0xdc2626, 0x2563eb, 0xca8a04, 0x059669];
+    const shirtMats = shirtColors.map((c) => new THREE.MeshLambertMaterial({ color: c }));
+
+    this.cheapWalkerDisposables.push(
+      torsoGeo,
+      headGeo,
+      hairGeo,
+      armGeo,
+      legGeo,
+      pantsMat,
+      hairMat,
+      ...skinMats,
+      ...shirtMats
+    );
+
+    // 4 lightweight roadside walkers on the store-side curb/shoulder (Z ≈ 42.0..42.4)
+    const configs: Array<{ x: number; z: number; dir: 1 | -1; speed: number }> = [
+      { x: -24, z: 42.0, dir: 1, speed: 1.38 },
+      { x: 18, z: 42.35, dir: -1, speed: 1.46 },
+      { x: -56, z: 42.35, dir: 1, speed: 1.32 },
+      { x: 52, z: 42.0, dir: -1, speed: 1.52 },
+    ];
+
+    configs.forEach((cfg, idx) => {
+      const group = new THREE.Group();
+      const skinM = skinMats[idx % skinMats.length];
+      const shirtM = shirtMats[idx % shirtMats.length];
+
+      const torso = new THREE.Mesh(torsoGeo, shirtM);
+      torso.position.y = 0.96;
+      torso.castShadow = false;
+      torso.receiveShadow = false;
+
+      const head = new THREE.Mesh(headGeo, skinM);
+      head.position.y = 1.41;
+      head.castShadow = false;
+      head.receiveShadow = false;
+
+      const hair = new THREE.Mesh(hairGeo, hairMat);
+      hair.position.y = 1.54;
+
+      const legL = new THREE.Group();
+      legL.position.set(0.11, 0.68, 0);
+      legL.add(new THREE.Mesh(legGeo, pantsMat));
+
+      const legR = new THREE.Group();
+      legR.position.set(-0.11, 0.68, 0);
+      legR.add(new THREE.Mesh(legGeo, pantsMat));
+
+      const armL = new THREE.Group();
+      armL.position.set(0.29, 1.18, 0);
+      armL.add(new THREE.Mesh(armGeo, shirtM));
+
+      const armR = new THREE.Group();
+      armR.position.set(-0.29, 1.18, 0);
+      armR.add(new THREE.Mesh(armGeo, shirtM));
+
+      group.add(torso, head, hair, legL, legR, armL, armR);
+      group.position.set(cfg.x, -0.04, cfg.z);
+      group.rotation.y = cfg.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
+      this.scene.add(group);
+
+      this.cheapRoadWalkers.push({
+        group,
+        legL,
+        legR,
+        armL,
+        armR,
+        dir: cfg.dir,
+        speed: cfg.speed,
+        phase: idx * 1.4,
+      });
+    });
+  }
+
+  private updateCheapRoadWalkers(dt: number): void {
+    for (let i = 0; i < this.cheapRoadWalkers.length; i++) {
+      const w = this.cheapRoadWalkers[i];
+      w.group.position.x += w.dir * w.speed * dt;
+      if (w.dir > 0 && w.group.position.x > 78) {
+        w.group.position.x = -78;
+      } else if (w.dir < 0 && w.group.position.x < -78) {
+        w.group.position.x = 78;
       }
+      w.phase += dt * w.speed * 4.4;
+      const swing = Math.sin(w.phase) * 0.56;
+      w.legL.rotation.x = swing;
+      w.legR.rotation.x = -swing;
+      w.armL.rotation.x = -swing * 0.72;
+      w.armR.rotation.x = swing * 0.72;
     }
   }
 
@@ -3974,7 +4227,8 @@ export class PurzaEngine {
       tt.group.rotation.y += dt * (tt.spot.speed ?? 0.35) * ttMult;
     }
 
-    this.updateRoadTrafficCar(dt);
+    this.updateRoadTrafficCars(dt);
+    this.updateCheapRoadWalkers(dt);
 
     // Distance-cull far shelf part groups (~10 Hz check)
     this.shelfCullAccum += dt;
@@ -4031,13 +4285,16 @@ export class PurzaEngine {
     this.cashierRig?.animator.dispose();
     this.workerRig?.animator.dispose();
     this.customers.forEach((c) => c.rig.animator.dispose());
-    this.roadTrafficCar?.traverse((obj) => {
-      const m = obj as THREE.Mesh;
-      if (!m.isMesh) return;
-      m.geometry.dispose();
-      const mats = Array.isArray(m.material) ? m.material : [m.material];
-      mats.forEach((mat) => mat?.dispose());
-    });
+    for (const rc of this.roadCarPool) {
+      rc.group.traverse((obj) => {
+        const m = obj as THREE.Mesh;
+        if (!m.isMesh) return;
+        m.geometry.dispose();
+        const mats = Array.isArray(m.material) ? m.material : [m.material];
+        mats.forEach((mat) => mat?.dispose());
+      });
+    }
+    this.cheapWalkerDisposables.forEach((d) => d.dispose());
     this.thumbStudio.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.host) {
