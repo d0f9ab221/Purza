@@ -1846,12 +1846,19 @@ input[type="range"] {
   position: fixed;
   inset: 0;
   z-index: 42;
-  background: rgba(2, 6, 23, 0.72);
+  background: rgba(2, 6, 23, 0.24);
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 10px;
   overflow: hidden;
+}
+
+@media (min-width: 900px) {
+  .phone-overlay-backdrop {
+    justify-content: flex-start;
+    padding-left: clamp(28px, 8vw, 120px);
+  }
 }
 
 .phone-hand-stage {

@@ -1,11 +1,14 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { fmtPKR } from '../../data/catalog';
 import type { GameState } from '../../types/game';
 
 interface FingerRig {
   base: THREE.Group;
+  mid: THREE.Group;
   tip: THREE.Group;
   restBaseRotX: number;
+  restMidRotX: number;
   restTipRotX: number;
 }
 
@@ -25,6 +28,85 @@ export interface FPSHandRigUpdateParams {
   interactPulse: number;
 }
 
+function createSkinTextures(): { map: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture } {
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const ctx = c.getContext('2d')!;
+
+  const grad = ctx.createLinearGradient(0, 0, 0, 256);
+  grad.addColorStop(0, '#d89b74');
+  grad.addColorStop(0.55, '#d29069');
+  grad.addColorStop(1, '#c8835c');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Subtle warm dermal undertones & micro-pores (eliminates flat plastic look)
+  let seed = 1337;
+  const rnd = () => {
+    seed = (seed * 16807) % 2147483647;
+    return seed / 2147483647;
+  };
+  for (let i = 0; i < 1600; i++) {
+    const x = rnd() * 256;
+    const y = rnd() * 256;
+    const r = 0.6 + rnd() * 1.4;
+    ctx.fillStyle = rnd() > 0.5 ? 'rgba(155, 82, 54, 0.05)' : 'rgba(246, 206, 178, 0.045)';
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Subtle skin crease lines
+  ctx.strokeStyle = 'rgba(130, 68, 44, 0.09)';
+  ctx.lineWidth = 1;
+  for (let y = 32; y < 240; y += 44) {
+    ctx.beginPath();
+    ctx.moveTo(12, y);
+    ctx.quadraticCurveTo(128, y + (rnd() - 0.5) * 10, 244, y);
+    ctx.stroke();
+  }
+
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+
+  const rc = document.createElement('canvas');
+  rc.width = rc.height = 128;
+  const rctx = rc.getContext('2d')!;
+  rctx.fillStyle = '#9e9e9e';
+  rctx.fillRect(0, 0, 128, 128);
+  for (let i = 0; i < 900; i++) {
+    const v = Math.floor(135 + rnd() * 55);
+    rctx.fillStyle = `rgb(${v},${v},${v})`;
+    rctx.fillRect(rnd() * 128, rnd() * 128, 2, 2);
+  }
+  const roughnessMap = new THREE.CanvasTexture(rc);
+  roughnessMap.wrapS = roughnessMap.wrapT = THREE.RepeatWrapping;
+
+  return { map, roughnessMap };
+}
+
+function createSleeveFabricTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#1b2432';
+  ctx.fillRect(0, 0, 128, 128);
+  ctx.fillStyle = 'rgba(255,255,255,0.035)';
+  for (let y = 0; y < 128; y += 4) {
+    ctx.fillRect(0, y, 128, 1);
+  }
+  ctx.fillStyle = 'rgba(0,0,0,0.12)';
+  for (let x = 0; x < 128; x += 4) {
+    ctx.fillRect(x, 0, 1, 128);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3, 3);
+  return tex;
+}
+
 export class FPSHandRig {
   public readonly root: THREE.Group;
   public readonly boxAnchor: THREE.Group;
@@ -32,9 +114,12 @@ export class FPSHandRig {
   private readonly rightArm: ArmRig;
   private readonly leftArm: ArmRig;
   private readonly phoneGroup: THREE.Group;
+  private readonly phoneBodyMount: THREE.Group;
+  private readonly phoneFallbackMesh: THREE.Mesh;
   private readonly phoneScreenTex: THREE.CanvasTexture;
   private readonly phoneScreenCtx: CanvasRenderingContext2D | null;
   private lastScreenKey = '';
+  private disposed = false;
 
   private elapsed = 0;
   private phoneHoldT = 0;
@@ -44,202 +129,290 @@ export class FPSHandRig {
     this.root = new THREE.Group();
     this.root.name = 'fps_hands_rig';
 
+    const { map: skinMap, roughnessMap: skinRoughMap } = createSkinTextures();
+    const fabricTex = createSleeveFabricTexture();
+
     const skinMat = new THREE.MeshStandardMaterial({
-      color: 0xd99e77,
-      roughness: 0.62,
-      metalness: 0.03,
-    });
-    const skinShadowMat = new THREE.MeshStandardMaterial({
-      color: 0xc98b63,
-      roughness: 0.68,
+      map: skinMap,
+      roughnessMap: skinRoughMap,
+      roughness: 0.64,
       metalness: 0.02,
     });
+    const skinWarmMat = new THREE.MeshStandardMaterial({
+      color: 0xf7e6dc,
+      map: skinMap,
+      roughnessMap: skinRoughMap,
+      roughness: 0.66,
+      metalness: 0.01,
+    });
     const nailMat = new THREE.MeshStandardMaterial({
-      color: 0xf2d3be,
-      roughness: 0.35,
-      metalness: 0.05,
+      color: 0xf3dfd6,
+      roughness: 0.24,
+      metalness: 0.03,
     });
     const sleeveMat = new THREE.MeshStandardMaterial({
-      color: 0x1e293b,
-      roughness: 0.85,
+      map: fabricTex,
+      roughness: 0.86,
       metalness: 0.04,
     });
     const cuffTrimMat = new THREE.MeshStandardMaterial({
-      color: 0x334155,
-      roughness: 0.72,
-      metalness: 0.08,
+      color: 0x2a3648,
+      map: fabricTex,
+      roughness: 0.78,
+      metalness: 0.06,
     });
     const watchMetalMat = new THREE.MeshStandardMaterial({
-      color: 0xdbe2ea,
-      roughness: 0.25,
-      metalness: 0.88,
+      color: 0xd8e0e8,
+      roughness: 0.22,
+      metalness: 0.9,
     });
     const watchStrapMat = new THREE.MeshStandardMaterial({
-      color: 0x0f172a,
-      roughness: 0.65,
-      metalness: 0.1,
+      color: 0x111827,
+      roughness: 0.6,
+      metalness: 0.12,
     });
+
+    // Organic sculpted palm outline (narrower at wrist, wider at knuckles, angled pinky drop)
+    const buildPalmGeometry = (side: 1 | -1): THREE.ExtrudeGeometry => {
+      const sh = new THREE.Shape();
+      // Left/right anatomical taper in XZ plane (shape XY maps to XZ once rotated)
+      sh.moveTo(-0.023, 0.0);
+      sh.quadraticCurveTo(-0.031 * (side === 1 ? 1.06 : 0.96), 0.026, -0.035, 0.068);
+      sh.quadraticCurveTo(0, 0.078, 0.035, 0.068);
+      sh.quadraticCurveTo(0.031 * (side === -1 ? 1.06 : 0.96), 0.026, 0.023, 0.0);
+      sh.closePath();
+
+      const g = new THREE.ExtrudeGeometry(sh, {
+        depth: 0.012,
+        bevelEnabled: true,
+        bevelSize: 0.0075,
+        bevelThickness: 0.0075,
+        bevelSegments: 4,
+        curveSegments: 14,
+      });
+      // Map shape +Y -> -Z (toward fingers), extrude Z -> Y (thickness)
+      g.rotateX(-Math.PI / 2);
+      g.translate(0, -0.006, 0);
+      return g;
+    };
+
+    // Sculpted forearm lathe profile (natural elbow muscle narrowing to anatomical wrist)
+    const forearmPoints = [
+      new THREE.Vector2(0.024, -0.10),
+      new THREE.Vector2(0.026, -0.06),
+      new THREE.Vector2(0.032, 0.0),
+      new THREE.Vector2(0.039, 0.06),
+      new THREE.Vector2(0.043, 0.11),
+    ];
+    const forearmGeo = new THREE.LatheGeometry(forearmPoints, 20);
+    forearmGeo.rotateX(Math.PI / 2);
 
     const buildArm = (side: 1 | -1, withWatch: boolean): ArmRig => {
       const armRoot = new THREE.Group();
 
-      // Rolled shirt sleeve + forearm extending back toward player shoulder
+      // Rolled shirt sleeve + cuff
       const sleeve = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.046, 0.054, 0.28, 16),
+        new THREE.CylinderGeometry(0.045, 0.053, 0.27, 18),
         sleeveMat
       );
       sleeve.rotation.x = Math.PI / 2;
-      sleeve.position.set(0, -0.008, 0.22);
+      sleeve.position.set(0, -0.006, 0.21);
       armRoot.add(sleeve);
 
       const cuff = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.0475, 0.0475, 0.032, 16),
+        new THREE.CylinderGeometry(0.047, 0.047, 0.028, 18),
         cuffTrimMat
       );
       cuff.rotation.x = Math.PI / 2;
-      cuff.position.set(0, -0.007, 0.095);
+      cuff.position.set(0, -0.005, 0.088);
       armRoot.add(cuff);
 
-      // Forearm skin tapering gently toward wrist with natural oval cross-section
-      const forearm = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.031, 0.041, 0.18, 18),
-        skinMat
-      );
-      forearm.rotation.x = Math.PI / 2;
-      forearm.scale.set(0.96, 1, 0.72);
-      forearm.position.set(0, -0.003, 0.055);
+      // Muscular tapered forearm
+      const forearm = new THREE.Mesh(forearmGeo, skinMat);
+      forearm.scale.set(0.96, 0.74, 1);
+      forearm.position.set(0, -0.002, 0.05);
       armRoot.add(forearm);
+
+      // Subtle ulnar styloid wrist bone bump on outer edge (-side * X)
+      const wristBone = new THREE.Mesh(new THREE.SphereGeometry(0.0085, 10, 8), skinMat);
+      wristBone.scale.set(0.9, 0.7, 1.15);
+      wristBone.position.set(-side * 0.023, -0.006, -0.02);
+      armRoot.add(wristBone);
 
       if (withWatch) {
         const strap = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.035, 0.035, 0.022, 18),
+          new THREE.CylinderGeometry(0.032, 0.032, 0.02, 20),
           watchStrapMat
         );
         strap.rotation.x = Math.PI / 2;
-        strap.scale.set(1.04, 1, 0.76);
-        strap.position.set(0, -0.003, 0.015);
+        strap.scale.set(1.02, 1, 0.77);
+        strap.position.set(0, -0.002, 0.008);
         armRoot.add(strap);
 
         const bezel = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.017, 0.018, 0.009, 18),
+          new THREE.CylinderGeometry(0.017, 0.0185, 0.008, 22),
           watchMetalMat
         );
-        bezel.position.set(0, -0.028, 0.015);
+        bezel.position.set(0, -0.0255, 0.008);
         armRoot.add(bezel);
 
         const dial = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.0135, 0.0135, 0.0095, 16),
-          new THREE.MeshStandardMaterial({ color: 0x0b1325, roughness: 0.2, metalness: 0.5 })
+          new THREE.CylinderGeometry(0.0138, 0.0138, 0.0085, 20),
+          new THREE.MeshStandardMaterial({ color: 0x0a1628, roughness: 0.18, metalness: 0.55 })
         );
-        dial.position.set(0, -0.0285, 0.015);
+        dial.position.set(0, -0.026, 0.008);
         armRoot.add(dial);
       }
 
-      // Wrist & Palm Pivot
+      // Wrist & Sculpted Palm Pivot
       const wrist = new THREE.Group();
-      wrist.position.set(0, 0, -0.03);
+      wrist.position.set(0, 0, -0.028);
       armRoot.add(wrist);
 
-      // Smooth wrist bridge + organic sculpted metacarpal palm (no sharp box corners)
-      const wristJoint = new THREE.Mesh(new THREE.SphereGeometry(0.029, 14, 10), skinMat);
-      wristJoint.scale.set(0.98, 0.54, 1.02);
-      wristJoint.position.set(0, -0.001, -0.006);
-      wrist.add(wristJoint);
-
-      const palm = new THREE.Mesh(new THREE.SphereGeometry(0.041, 18, 14), skinMat);
-      palm.scale.set(0.88, 0.34, 1.15);
-      palm.position.set(0, 0, -0.042);
+      const palm = new THREE.Mesh(buildPalmGeometry(side), skinMat);
+      palm.position.set(0, 0, -0.004);
       wrist.add(palm);
 
-      const knuckleBar = new THREE.Mesh(
-        new THREE.CapsuleGeometry(0.0115, 0.044, 6, 10),
-        skinMat
-      );
-      knuckleBar.rotation.z = Math.PI / 2;
-      knuckleBar.position.set(0, 0.001, -0.075);
-      wrist.add(knuckleBar);
-
-      // Thenar pad (thumb base cushion on thumb side = +side * X when palm is +Y)
-      const thenar = new THREE.Mesh(new THREE.SphereGeometry(0.018, 12, 10), skinShadowMat);
-      thenar.scale.set(0.85, 0.62, 1.3);
-      thenar.position.set(side * 0.022, 0.003, -0.032);
+      // Meaty Thenar (thumb muscle) + Hypothenar (outer palm) pads
+      const thenar = new THREE.Mesh(new THREE.SphereGeometry(0.019, 14, 10), skinWarmMat);
+      thenar.scale.set(0.88, 0.6, 1.35);
+      thenar.position.set(side * 0.02, 0.005, -0.034);
       wrist.add(thenar);
 
-      // 4 Articulated Fingers (index on thumb side +side*X to pinky on -side*X)
+      const hypothenar = new THREE.Mesh(new THREE.SphereGeometry(0.015, 12, 10), skinWarmMat);
+      hypothenar.scale.set(0.75, 0.55, 1.5);
+      hypothenar.position.set(-side * 0.023, 0.004, -0.04);
+      wrist.add(hypothenar);
+
+      // 4 Articulated 3-Phalanx Fingers (Index on thumb side +side*X -> Pinky on -side*X)
       const fingerSpecs = [
-        { x: side * 0.023, z: -0.076, len1: 0.034, len2: 0.028, r: 0.0084, curl: 0.56 },
-        { x: side * 0.008, z: -0.079, len1: 0.038, len2: 0.031, r: 0.0085, curl: 0.62 },
-        { x: -side * 0.008, z: -0.076, len1: 0.035, len2: 0.028, r: 0.0081, curl: 0.68 },
-        { x: -side * 0.022, z: -0.071, len1: 0.028, len2: 0.023, r: 0.0072, curl: 0.74 },
+        { x: side * 0.025, z: -0.075, l1: 0.03, l2: 0.021, l3: 0.017, r: 0.0082, curl: 0.68, splay: 0.05 },
+        { x: side * 0.0085, z: -0.078, l1: 0.034, l2: 0.024, l3: 0.018, r: 0.0084, curl: 0.76, splay: 0.01 },
+        { x: -side * 0.0085, z: -0.075, l1: 0.031, l2: 0.022, l3: 0.017, r: 0.008, curl: 0.84, splay: -0.03 },
+        { x: -side * 0.024, z: -0.069, l1: 0.024, l2: 0.018, l3: 0.014, r: 0.007, curl: 0.92, splay: -0.07 },
       ];
 
       const fingers: FingerRig[] = fingerSpecs.map((spec) => {
+        // Dorsal metacarpal tendon ridge + MCP knuckle dome
+        const tendon = new THREE.Mesh(
+          new THREE.CylinderGeometry(spec.r * 0.36, spec.r * 0.44, 0.046, 8),
+          skinMat
+        );
+        tendon.rotation.x = Math.PI / 2;
+        tendon.position.set(spec.x * 0.85, -0.0095, -0.046);
+        wrist.add(tendon);
+
+        const mcpKnuckle = new THREE.Mesh(new THREE.SphereGeometry(spec.r * 1.16, 10, 8), skinWarmMat);
+        mcpKnuckle.scale.set(1.0, 0.88, 1.0);
+        mcpKnuckle.position.set(spec.x, -0.001, spec.z + 0.003);
+        wrist.add(mcpKnuckle);
+
+        // Proximal phalanx
         const base = new THREE.Group();
-        base.position.set(spec.x, 0.001, spec.z);
-        // Positive X rotation curls -Z fingertips upward (+Y) into the palm
-        base.rotation.x = spec.curl;
+        base.position.set(spec.x, 0.0, spec.z);
+        base.rotation.set(spec.curl, side * spec.splay, 0);
         wrist.add(base);
 
         const seg1 = new THREE.Mesh(
-          new THREE.CapsuleGeometry(spec.r, spec.len1 * 0.58, 5, 8),
+          new THREE.CylinderGeometry(spec.r * 0.9, spec.r * 1.02, spec.l1, 12),
           skinMat
         );
         seg1.rotation.x = Math.PI / 2;
-        seg1.position.set(0, 0, -spec.len1 * 0.5);
+        seg1.position.set(0, 0, -spec.l1 * 0.5);
         base.add(seg1);
 
-        const tip = new THREE.Group();
-        tip.position.set(0, 0, -spec.len1);
-        tip.rotation.x = spec.curl * 1.15;
-        base.add(tip);
+        const pipJoint = new THREE.Mesh(new THREE.SphereGeometry(spec.r * 0.94, 10, 8), skinMat);
+        pipJoint.position.set(0, 0, -spec.l1);
+        base.add(pipJoint);
+
+        // Middle phalanx
+        const mid = new THREE.Group();
+        mid.position.set(0, 0, -spec.l1);
+        mid.rotation.x = spec.curl * 0.92;
+        base.add(mid);
 
         const seg2 = new THREE.Mesh(
-          new THREE.CapsuleGeometry(spec.r * 0.88, spec.len2 * 0.56, 5, 8),
+          new THREE.CylinderGeometry(spec.r * 0.78, spec.r * 0.88, spec.l2, 12),
           skinMat
         );
         seg2.rotation.x = Math.PI / 2;
-        seg2.position.set(0, 0, -spec.len2 * 0.5);
-        tip.add(seg2);
+        seg2.position.set(0, 0, -spec.l2 * 0.5);
+        mid.add(seg2);
 
-        // Nail sits on dorsal (-Y) side of fingertip
-        const nail = new THREE.Mesh(
-          new THREE.BoxGeometry(spec.r * 1.1, 0.0022, spec.r * 1.25),
-          nailMat
+        const dipJoint = new THREE.Mesh(new THREE.SphereGeometry(spec.r * 0.81, 10, 8), skinMat);
+        dipJoint.position.set(0, 0, -spec.l2);
+        mid.add(dipJoint);
+
+        // Distal phalanx + rounded fingertip + curved dorsal nail
+        const tip = new THREE.Group();
+        tip.position.set(0, 0, -spec.l2);
+        tip.rotation.x = spec.curl * 0.65;
+        mid.add(tip);
+
+        const seg3 = new THREE.Mesh(
+          new THREE.CylinderGeometry(spec.r * 0.64, spec.r * 0.76, spec.l3, 12),
+          skinWarmMat
         );
-        nail.position.set(0, -spec.r * 0.82, -spec.len2 * 0.74);
+        seg3.rotation.x = Math.PI / 2;
+        seg3.position.set(0, 0, -spec.l3 * 0.5);
+        tip.add(seg3);
+
+        const padCap = new THREE.Mesh(new THREE.SphereGeometry(spec.r * 0.65, 10, 8), skinWarmMat);
+        padCap.scale.set(1.0, 0.92, 1.15);
+        padCap.position.set(0, 0, -spec.l3);
+        tip.add(padCap);
+
+        const nail = new THREE.Mesh(new THREE.SphereGeometry(spec.r * 0.6, 10, 8), nailMat);
+        nail.scale.set(0.96, 0.24, 1.35);
+        nail.position.set(0, -spec.r * 0.62, -spec.l3 * 0.74);
         tip.add(nail);
 
         return {
           base,
+          mid,
           tip,
           restBaseRotX: spec.curl,
-          restTipRotX: spec.curl * 1.15,
+          restMidRotX: spec.curl * 0.92,
+          restTipRotX: spec.curl * 0.65,
         };
       });
 
-      // Articulated Thumb on thumb side (+side * X)
+      // Articulated Thumb (saddle joint + 2 tapered phalanges + curved thumbnail)
       const thumbBase = new THREE.Group();
-      thumbBase.position.set(side * 0.034, 0.002, -0.032);
-      thumbBase.rotation.set(0.22, -side * 0.36, -side * 0.22);
+      thumbBase.position.set(side * 0.032, 0.002, -0.028);
+      thumbBase.rotation.set(0.24, -side * 0.42, -side * 0.24);
       wrist.add(thumbBase);
 
-      const thumbSeg1 = new THREE.Mesh(new THREE.CapsuleGeometry(0.01, 0.022, 5, 8), skinMat);
+      const thumbSaddle = new THREE.Mesh(new THREE.SphereGeometry(0.011, 10, 8), skinMat);
+      thumbBase.add(thumbSaddle);
+
+      const thumbSeg1 = new THREE.Mesh(new THREE.CylinderGeometry(0.0092, 0.0108, 0.028, 12), skinMat);
       thumbSeg1.rotation.x = Math.PI / 2;
-      thumbSeg1.position.set(0, 0, -0.016);
+      thumbSeg1.position.set(0, 0, -0.014);
       thumbBase.add(thumbSeg1);
 
+      const thumbJoint = new THREE.Mesh(new THREE.SphereGeometry(0.0095, 10, 8), skinMat);
+      thumbJoint.position.set(0, 0, -0.028);
+      thumbBase.add(thumbJoint);
+
       const thumbTip = new THREE.Group();
-      thumbTip.position.set(0, 0, -0.03);
-      thumbTip.rotation.x = 0.24;
+      thumbTip.position.set(0, 0, -0.028);
+      thumbTip.rotation.x = 0.28;
       thumbBase.add(thumbTip);
 
-      const thumbSeg2 = new THREE.Mesh(new THREE.CapsuleGeometry(0.0088, 0.018, 5, 8), skinMat);
+      const thumbSeg2 = new THREE.Mesh(new THREE.CylinderGeometry(0.0072, 0.0088, 0.024, 12), skinWarmMat);
       thumbSeg2.rotation.x = Math.PI / 2;
-      thumbSeg2.position.set(0, 0, -0.013);
+      thumbSeg2.position.set(0, 0, -0.012);
       thumbTip.add(thumbSeg2);
 
-      const thumbNail = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.0022, 0.011), nailMat);
-      thumbNail.position.set(0, -0.0076, -0.02);
+      const thumbCap = new THREE.Mesh(new THREE.SphereGeometry(0.0074, 10, 8), skinWarmMat);
+      thumbCap.scale.set(1.0, 0.88, 1.15);
+      thumbCap.position.set(0, 0, -0.024);
+      thumbTip.add(thumbCap);
+
+      const thumbNail = new THREE.Mesh(new THREE.SphereGeometry(0.0068, 10, 8), nailMat);
+      thumbNail.scale.set(0.98, 0.24, 1.32);
+      thumbNail.position.set(0, -0.0066, -0.018);
       thumbTip.add(thumbNail);
 
       return { root: armRoot, wrist, thumbBase, thumbTip, fingers };
@@ -250,50 +423,22 @@ export class FPSHandRig {
     this.root.add(this.rightArm.root, this.leftArm.root);
 
     // ---------------------------------------------------------------
-    // Realistic 3D Smartphone fitted into Right Hand
+    // Local 3D Smartphone Model (replaced with smartphoneBySmallbigsquare GLB) + Live OS Screen
     // ---------------------------------------------------------------
     this.phoneGroup = new THREE.Group();
     this.phoneGroup.name = 'fps_smartphone';
 
-    const chassisMat = new THREE.MeshStandardMaterial({
-      color: 0x1e2530,
-      roughness: 0.28,
-      metalness: 0.85,
-    });
-    const backGlassMat = new THREE.MeshStandardMaterial({
-      color: 0x0f172a,
-      roughness: 0.22,
-      metalness: 0.45,
-    });
-    const cameraLensMat = new THREE.MeshStandardMaterial({
-      color: 0x05080f,
-      roughness: 0.1,
-      metalness: 0.9,
-    });
+    this.phoneBodyMount = new THREE.Group();
+    this.phoneGroup.add(this.phoneBodyMount);
 
-    const chassis = new THREE.Mesh(new THREE.BoxGeometry(0.078, 0.158, 0.0085), chassisMat);
-    this.phoneGroup.add(chassis);
+    // Lightweight instant fallback chassis while async GLB parses (~15ms)
+    this.phoneFallbackMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.075, 0.162, 0.0085),
+      new THREE.MeshStandardMaterial({ color: 0x1e2530, roughness: 0.3, metalness: 0.85 })
+    );
+    this.phoneBodyMount.add(this.phoneFallbackMesh);
 
-    const backPlate = new THREE.Mesh(new THREE.BoxGeometry(0.073, 0.153, 0.0015), backGlassMat);
-    backPlate.position.z = -0.0046;
-    this.phoneGroup.add(backPlate);
-
-    const camIsland = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.028, 0.003), chassisMat);
-    camIsland.position.set(-0.019, 0.056, -0.0056);
-    this.phoneGroup.add(camIsland);
-
-    for (const [lx, ly] of [
-      [-0.024, 0.062],
-      [-0.014, 0.05],
-      [-0.024, 0.05],
-    ]) {
-      const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.0045, 0.0045, 0.002, 12), cameraLensMat);
-      lens.rotation.x = Math.PI / 2;
-      lens.position.set(lx, ly, -0.0072);
-      this.phoneGroup.add(lens);
-    }
-
-    // Dynamic screen canvas texture
+    // Dynamic screen canvas texture mounted onto front bezel of the 3D smartphone
     const canvas = document.createElement('canvas');
     canvas.width = 256;
     canvas.height = 512;
@@ -302,23 +447,17 @@ export class FPSHandRig {
     this.phoneScreenTex.colorSpace = THREE.SRGBColorSpace;
     const screenMat = new THREE.MeshBasicMaterial({ map: this.phoneScreenTex });
 
-    const screenMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.071, 0.15), screenMat);
-    screenMesh.position.z = 0.0046;
+    const screenMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.064, 0.144), screenMat);
+    screenMesh.position.z = 0.0061;
     this.phoneGroup.add(screenMesh);
 
-    const dynamicIsland = new THREE.Mesh(
-      new THREE.BoxGeometry(0.022, 0.006, 0.001),
-      new THREE.MeshBasicMaterial({ color: 0x05080f })
-    );
-    dynamicIsland.position.set(0, 0.066, 0.0052);
-    this.phoneGroup.add(dynamicIsland);
-
-    // Mount inside Right Palm
     this.phoneGroup.visible = false;
     this.rightArm.wrist.add(this.phoneGroup);
 
+    void this.loadLocalSmartphoneModel();
+
     // ---------------------------------------------------------------
-    // Upgraded Two-Handed Held Cardboard Box
+    // Two-Handed Held Cardboard Box
     // ---------------------------------------------------------------
     this.boxAnchor = new THREE.Group();
     this.boxAnchor.position.set(0, -0.22, -0.46);
@@ -342,6 +481,63 @@ export class FPSHandRig {
     this.boxAnchor.add(sticker);
   }
 
+  private async loadLocalSmartphoneModel(): Promise<void> {
+    try {
+      const res = await fetch('/assets/aistudio/smartphoneBySmallbigsquare4DRZmTs3jqModel_21d78605.js');
+      if (!res.ok) throw new Error(`HTTP ${res.status} while loading Smartphone asset`);
+      const text = await res.text();
+      if (this.disposed) return;
+
+      const dataIdx = text.indexOf('DATA');
+      if (dataIdx < 0) throw new Error('Smartphone GLB DATA payload not found');
+      const eqIdx = text.indexOf('=', dataIdx);
+      if (eqIdx < 0) throw new Error('Smartphone GLB DATA assignment not found');
+      let qStart = eqIdx + 1;
+      while (qStart < text.length && /\s/.test(text[qStart])) qStart++;
+      const quote = text[qStart];
+      if (quote !== '"' && quote !== "'") throw new Error('Smartphone GLB DATA quote delimiter not found');
+      const b64Start = qStart + 1;
+      const b64End = text.indexOf(quote, b64Start);
+      if (b64End < 0) throw new Error('Smartphone GLB DATA payload unterminated');
+
+      const binStr = atob(text.slice(b64Start, b64End));
+      const bytes = new Uint8Array(binStr.length);
+      for (let i = 0; i < binStr.length; i++) {
+        bytes[i] = binStr.charCodeAt(i);
+      }
+
+      const gltf = await new GLTFLoader().parseAsync(bytes.buffer, '');
+      if (this.disposed) return;
+
+      const rawModel = gltf.scene;
+      // Local model lies flat in XZ with front bezel facing +Y; stand upright facing +Z with camera top +Y
+      rawModel.rotation.set(Math.PI / 2, 0, Math.PI);
+      rawModel.updateMatrixWorld(true);
+
+      const box = new THREE.Box3().setFromObject(rawModel);
+      const dim = box.getSize(new THREE.Vector3());
+      const center = box.getCenter(new THREE.Vector3());
+      const targetHeight = 0.165;
+      const scale = targetHeight / (Math.max(dim.x, dim.y, dim.z) || 1);
+
+      const holder = new THREE.Group();
+      rawModel.scale.setScalar(scale);
+      rawModel.position.set(-center.x * scale, -center.y * scale, -center.z * scale);
+      rawModel.traverse((obj) => {
+        const m = obj as THREE.Mesh;
+        if (!m.isMesh) return;
+        m.castShadow = false;
+        m.receiveShadow = false;
+      });
+      holder.add(rawModel);
+
+      this.phoneFallbackMesh.visible = false;
+      this.phoneBodyMount.add(holder);
+    } catch (err) {
+      console.error('Local 3D Smartphone load failed:', err);
+    }
+  }
+
   public updatePhoneScreen(state: GameState, readyOrdersCount: number): void {
     const hrs = String(Math.floor(state.dayTime / 60)).padStart(2, '0');
     const mins = String(Math.floor(state.dayTime % 60)).padStart(2, '0');
@@ -358,7 +554,6 @@ export class FPSHandRig {
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 256, 512);
 
-    // Status bar
     ctx.fillStyle = '#f8fafc';
     ctx.font = '700 16px system-ui, sans-serif';
     ctx.fillText(`${hrs}:${mins}`, 18, 34);
@@ -366,7 +561,6 @@ export class FPSHandRig {
     ctx.fillStyle = '#94a3b8';
     ctx.fillText('5G  98%', 186, 34);
 
-    // Brand card
     ctx.fillStyle = 'rgba(255,255,255,0.08)';
     ctx.fillRect(14, 56, 228, 108);
     ctx.fillStyle = '#38bdf8';
@@ -379,7 +573,6 @@ export class FPSHandRig {
     ctx.font = '600 13px system-ui, sans-serif';
     ctx.fillText(`Sales: ${fmtPKR(state.todaySales)}`, 26, 146);
 
-    // Marketing & Orders tiles
     ctx.fillStyle = boostMult > 1 ? '#b45309' : '#1e293b';
     ctx.fillRect(14, 180, 108, 92);
     ctx.fillStyle = '#0f766e';
@@ -396,7 +589,6 @@ export class FPSHandRig {
     ctx.font = '800 22px system-ui, sans-serif';
     ctx.fillText(`${readyOrdersCount}`, 144, 245);
 
-    // Quick app icons grid
     const tileColors = ['#f59e0b', '#10b981', '#0284c7', '#e11d48', '#6366f1', '#14b8a6'];
     const tileLabels = ['Ads', 'Orders', 'Stats', 'Stock', 'Price', 'Show'];
     for (let i = 0; i < 6; i++) {
@@ -422,29 +614,26 @@ export class FPSHandRig {
     this.boxCarryT = THREE.MathUtils.damp(this.boxCarryT, holdingBox ? 1 : 0, 12, dt);
 
     const walkAmt = Math.min(1, spd / 4.2);
-    const breath = Math.sin(this.elapsed * 2.1) * 0.0035;
+    const breath = Math.sin(this.elapsed * 2.1) * 0.0032;
     const strideY = Math.sin(bobPhase * 2) * 0.008 * walkAmt;
     const strideX = Math.cos(bobPhase) * 0.009 * walkAmt;
     const reachZ = -interactPulse * 0.055;
     const reachY = interactPulse * 0.025;
 
-    // ---------------------------------------------------------------
-    // Right Hand: Blends smoothly Idle/Walk -> Phone Grip -> Box Right Grip
-    // ---------------------------------------------------------------
     const pT = this.phoneHoldT;
     const bT = this.boxCarryT;
 
-    // Idle position (natural lower-right FPS hand clearly visible in frame)
-    const idleRx = 0.25 + strideX;
-    const idleRy = -0.245 + breath + strideY + reachY;
+    // ---------------------------------------------------------------
+    // Right Hand: Idle/Walk -> Local 3D Smartphone Grip -> Box Right Grip
+    // ---------------------------------------------------------------
+    const idleRx = 0.275 + strideX;
+    const idleRy = -0.295 + breath + strideY + reachY;
     const idleRz = -0.35 + reachZ;
 
-    // Raised Phone position (held naturally in right hand facing player)
-    const phoneRx = 0.145 + strideX * 0.35;
-    const phoneRy = -0.145 + breath * 0.5;
+    const phoneRx = 0.165 + strideX * 0.35;
+    const phoneRy = -0.125 + breath * 0.4;
     const phoneRz = -0.33;
 
-    // Box Right clasp position
     const boxRx = 0.165 + strideX * 0.4;
     const boxRy = -0.22 + strideY * 0.6;
     const boxRz = -0.44;
@@ -455,17 +644,15 @@ export class FPSHandRig {
     rx = THREE.MathUtils.lerp(rx, boxRx, bT);
     ry = THREE.MathUtils.lerp(ry, boxRy, bT);
     rz = THREE.MathUtils.lerp(rz, boxRz, bT);
-
     this.rightArm.root.position.set(rx, ry, rz);
 
-    // Right arm orientation (natural three-quarter relaxed FPS hand in idle, facing camera when holding phone, -X when hugging box)
-    const idleRotX = -0.06 + interactPulse * 0.28 + Math.sin(bobPhase) * 0.03 * walkAmt;
-    const idleRotY = -0.34;
-    const idleRotZ = 0.92;
+    const idleRotX = -0.16 + interactPulse * 0.28 + Math.sin(bobPhase) * 0.03 * walkAmt;
+    const idleRotY = -0.22;
+    const idleRotZ = 1.26;
 
-    const phoneRotX = 1.18;
-    const phoneRotY = -0.24;
-    const phoneRotZ = 0.16;
+    const phoneRotX = 1.22;
+    const phoneRotY = -0.2;
+    const phoneRotZ = 0.14;
 
     const boxRotX = 0.12;
     const boxRotY = -0.06;
@@ -477,58 +664,92 @@ export class FPSHandRig {
     rRotX = THREE.MathUtils.lerp(rRotX, boxRotX, bT);
     rRotY = THREE.MathUtils.lerp(rRotY, boxRotY, bT);
     rRotZ = THREE.MathUtils.lerp(rRotZ, boxRotZ, bT);
-
     this.rightArm.root.rotation.set(rRotX, rRotY, rRotZ);
 
-    // Finger & thumb articulation on Right Hand (positive X curls fingertips into palm +Y)
+    const phoneFingerT = Math.min(1, pT * 2.5);
     this.rightArm.fingers.forEach((f, idx) => {
-      const idleCurl = f.restBaseRotX + Math.sin(this.elapsed * 1.8 + idx * 0.35) * 0.03;
-      const phoneCurl = 0.18 + idx * 0.04; // support phone back, curve slightly on left edge
-      const boxCurl = 0.42;
-      let baseC = THREE.MathUtils.lerp(idleCurl, phoneCurl, pT);
-      baseC = THREE.MathUtils.lerp(baseC, boxCurl, bT);
+      const micro = Math.sin(this.elapsed * 1.8 + idx * 0.35) * 0.022;
+      let baseC = THREE.MathUtils.lerp(f.restBaseRotX + micro, 0.12 + idx * 0.02, phoneFingerT);
+      baseC = THREE.MathUtils.lerp(baseC, 0.42, bT);
       f.base.rotation.x = baseC;
 
-      let tipC = THREE.MathUtils.lerp(f.restTipRotX, 0.62 + idx * 0.05, pT);
-      tipC = THREE.MathUtils.lerp(tipC, 0.44, bT);
+      let midC = THREE.MathUtils.lerp(f.restMidRotX, 0.16 + idx * 0.02, phoneFingerT);
+      midC = THREE.MathUtils.lerp(midC, 0.44, bT);
+      f.mid.rotation.x = midC;
+
+      let tipC = THREE.MathUtils.lerp(f.restTipRotX, 0.12 + idx * 0.015, phoneFingerT);
+      tipC = THREE.MathUtils.lerp(tipC, 0.35, bT);
       f.tip.rotation.x = tipC;
     });
 
-    // Thumb rests cleanly along the lower-right side bezel of the phone without clipping the screen
     this.rightArm.thumbBase.rotation.set(
-      THREE.MathUtils.lerp(0.22, 0.34, pT),
-      THREE.MathUtils.lerp(-0.36, 0.12, pT),
-      THREE.MathUtils.lerp(-0.22, 0.38, pT)
+      THREE.MathUtils.lerp(0.24, 0.18, phoneFingerT),
+      THREE.MathUtils.lerp(-0.42, -0.22, phoneFingerT),
+      THREE.MathUtils.lerp(-0.24, -0.18, phoneFingerT)
     );
-    this.rightArm.thumbTip.rotation.x = THREE.MathUtils.lerp(0.24, 0.36, pT);
+    this.rightArm.thumbTip.rotation.x = THREE.MathUtils.lerp(0.28, 0.24, phoneFingerT);
 
-    // 3D Smartphone sits forward on the palm (z = -0.088), completely clear of the wrist/forearm
+    // 3D Smartphone sits cleanly ABOVE palm & cradling back fingers (zero clipping)
     this.phoneGroup.visible = pT > 0.04;
     if (this.phoneGroup.visible) {
-      this.phoneGroup.position.set(0.001, 0.022, -0.088);
-      this.phoneGroup.rotation.set(-Math.PI / 2 + 0.04, 0, 0.02);
+      this.phoneGroup.position.set(0.002, 0.041, -0.092);
+      this.phoneGroup.rotation.set(-Math.PI / 2, 0, 0);
     }
 
     // ---------------------------------------------------------------
-    // Left Hand: Stays lowered out of frame when empty, rises cleanly to hold box
+    // Left Hand (with Watch): Always visible in FPS! Balances walk -> supports phone -> holds box
     // ---------------------------------------------------------------
-    this.leftArm.root.visible = bT > 0.02;
+    this.leftArm.root.visible = true;
+    const lIdleX = -0.275 - strideX;
+    const lIdleY = -0.298 + breath - strideY * 0.8;
+    const lIdleZ = -0.36;
+
+    const lPhoneX = -0.24;
+    const lPhoneY = -0.305 + breath * 0.5;
+    const lPhoneZ = -0.375;
+
+    const lBoxX = -0.165 + strideX * 0.4;
+    const lBoxY = -0.22 + strideY * 0.6;
+    const lBoxZ = -0.44;
+
+    let lx = THREE.MathUtils.lerp(lIdleX, lPhoneX, pT);
+    let ly = THREE.MathUtils.lerp(lIdleY, lPhoneY, pT);
+    let lz = THREE.MathUtils.lerp(lIdleZ, lPhoneZ, pT);
+    lx = THREE.MathUtils.lerp(lx, lBoxX, bT);
+    ly = THREE.MathUtils.lerp(ly, lBoxY, bT);
+    lz = THREE.MathUtils.lerp(lz, lBoxZ, bT);
+    this.leftArm.root.position.set(lx, ly, lz);
+
+    const lIdleRotX = -0.16 - Math.sin(bobPhase) * 0.03 * walkAmt;
+    const lIdleRotY = 0.22;
+    const lIdleRotZ = -1.26;
+
+    const lBoxRotX = 0.12;
+    const lBoxRotY = 0.06;
+    const lBoxRotZ = -1.32;
+
+    this.leftArm.root.rotation.set(
+      THREE.MathUtils.lerp(lIdleRotX, lBoxRotX, bT),
+      THREE.MathUtils.lerp(lIdleRotY, lBoxRotY, bT),
+      THREE.MathUtils.lerp(lIdleRotZ, lBoxRotZ, bT)
+    );
+
+    this.leftArm.fingers.forEach((f, idx) => {
+      const micro = Math.sin(this.elapsed * 1.7 + 1.1 + idx * 0.35) * 0.022;
+      f.base.rotation.x = THREE.MathUtils.lerp(f.restBaseRotX + micro, 0.42, bT);
+      f.mid.rotation.x = THREE.MathUtils.lerp(f.restMidRotX, 0.44, bT);
+      f.tip.rotation.x = THREE.MathUtils.lerp(f.restTipRotX, 0.35, bT);
+    });
+
     this.boxAnchor.visible = bT > 0.05;
-    if (this.leftArm.root.visible) {
-      this.leftArm.root.position.set(
-        THREE.MathUtils.lerp(-0.28, -0.165 + strideX * 0.4, bT),
-        THREE.MathUtils.lerp(-0.56, -0.22 + strideY * 0.6, bT),
-        THREE.MathUtils.lerp(-0.28, -0.44, bT)
-      );
-      this.leftArm.root.rotation.set(0.12, 0.06, -1.32);
-      this.leftArm.fingers.forEach((f) => {
-        f.base.rotation.x = 0.42;
-        f.tip.rotation.x = 0.44;
-      });
-    }
     if (this.boxAnchor.visible) {
       this.boxAnchor.position.set(strideX * 0.4, -0.22 + strideY * 0.6, -0.46);
       this.boxAnchor.scale.setScalar(0.85 + bT * 0.15);
     }
+  }
+
+  public dispose(): void {
+    this.disposed = true;
+    this.phoneScreenTex.dispose();
   }
 }

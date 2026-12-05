@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   MARKETING_PRESETS,
   PARTS_BY_ID,
@@ -35,6 +35,15 @@ export const SmartphoneModal: React.FC<SmartphoneModalProps> = ({
   const [activeApp, setActiveApp] = useState<PhoneAppId>('home');
   const [orderFilter, setOrderFilter] = useState<'all' | 'ready' | 'pending'>('all');
   const [stockSearch, setStockSearch] = useState('');
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
 
   const {
     gameState,
@@ -289,24 +298,6 @@ export const SmartphoneModal: React.FC<SmartphoneModalProps> = ({
       }}
     >
       <div className="phone-hand-stage">
-        {/* Anatomical Four Left Fingers curling behind & gripping left edge */}
-        <div className="hand-fingers-left" aria-hidden="true">
-          <div className="hand-finger f1" />
-          <div className="hand-finger f2" />
-          <div className="hand-finger f3" />
-          <div className="hand-finger f4" />
-        </div>
-
-        {/* Lower Palm & Wrist silhouette supporting phone from below */}
-        <div className="hand-palm-base" aria-hidden="true">
-          <div className="hand-cuff" />
-        </div>
-
-        {/* Right Side Thumb resting naturally along lower bezel */}
-        <div className="hand-thumb-right" aria-hidden="true">
-          <div className="hand-thumb-nail" />
-        </div>
-
         {/* Titanium Flagship Phone Hardware Frame */}
         <div className="phone-chassis">
           {/* Side physical hardware buttons */}

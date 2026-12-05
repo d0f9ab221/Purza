@@ -528,13 +528,13 @@ export class PurzaEngine {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0xc8dcee);
-    this.scene.fog = new THREE.Fog(0xc8dcee, 48, 128);
+    this.scene.fog = new THREE.Fog(0xc8dcee, 82, 460);
 
     this.camera = new THREE.PerspectiveCamera(
       68,
       window.innerWidth / Math.max(1, window.innerHeight),
-      0.1,
-      260
+      0.06,
+      560
     );
     this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera);
@@ -2745,18 +2745,17 @@ export class PurzaEngine {
         const px = this.player.pos.x;
         const pz = this.player.pos.z;
         const aheadDist = (px - car.group.position.x) * lane.dir;
-        const inLane = this.gameStarted && Math.abs(pz - lane.z) < 2.35;
-        const blocked = inLane && aheadDist > 1.8 && aheadDist < 14.0;
+        const inLane = this.gameStarted && Math.abs(pz - lane.z) < 2.25;
+        const blocked = inLane && aheadDist > -0.25 && aheadDist < 14.5;
 
         if (blocked) {
-          const stopGap = 4.45;
-          const targetSpeed =
-            aheadDist <= stopGap
-              ? 0
-              : lane.speed * Math.min(1, (aheadDist - stopGap) / (14.0 - stopGap));
-          lane.currentSpeed = THREE.MathUtils.damp(lane.currentSpeed, targetSpeed, 9.0, dt);
-          if (aheadDist <= stopGap + 0.15 && lane.currentSpeed < 0.35) {
+          const stopGap = 4.6;
+          if (aheadDist <= stopGap) {
             lane.currentSpeed = 0;
+          } else {
+            const targetSpeed = lane.speed * Math.min(1, (aheadDist - stopGap) / (14.5 - stopGap));
+            lane.currentSpeed = THREE.MathUtils.damp(lane.currentSpeed, targetSpeed, 9.5, dt);
+            if (lane.currentSpeed < 0.25) lane.currentSpeed = 0;
           }
 
           const pitch =
@@ -2786,15 +2785,15 @@ export class PurzaEngine {
           lane.currentSpeed = THREE.MathUtils.damp(lane.currentSpeed, lane.speed, 3.0, dt);
         }
 
-        const moveDist = lane.currentSpeed * dt;
-        car.group.position.x += lane.dir * moveDist;
+        let moveDist = Math.max(0, lane.currentSpeed * dt);
         if (blocked) {
-          const postAhead = (px - car.group.position.x) * lane.dir;
-          if (postAhead < 4.25) {
-            car.group.position.x = px - lane.dir * 4.25;
+          const maxForward = Math.max(0, aheadDist - 4.4);
+          if (moveDist > maxForward) {
+            moveDist = maxForward;
             lane.currentSpeed = 0;
           }
         }
+        car.group.position.x += lane.dir * moveDist;
 
         for (let wi = 0; wi < car.wheels.length; wi++) {
           const w = car.wheels[wi];
@@ -3201,7 +3200,7 @@ export class PurzaEngine {
           }
         }
       }
-      if (pos === this.player.pos && pos.z > 41.5) {
+      if (pos === this.player.pos && pos.z > 40.5) {
         for (let li = 0; li < this.roadLanes.length; li++) {
           const lane = this.roadLanes[li];
           if (lane.carIdx < 0) continue;
@@ -3209,8 +3208,8 @@ export class PurzaEngine {
           if (!car || !car.group.visible) continue;
           const cx = car.group.position.x;
           const cz = lane.z;
-          const closestX = Math.max(cx - 2.35, Math.min(pos.x, cx + 2.35));
-          const closestZ = Math.max(cz - 1.05, Math.min(pos.z, cz + 1.05));
+          const closestX = Math.max(cx - 2.45, Math.min(pos.x, cx + 2.45));
+          const closestZ = Math.max(cz - 1.12, Math.min(pos.z, cz + 1.12));
           const dx = pos.x - closestX;
           const dz = pos.z - closestZ;
           const distSq = dx * dx + dz * dz;
@@ -3221,7 +3220,7 @@ export class PurzaEngine {
               pos.x += (dx / dist) * push;
               pos.z += (dz / dist) * push;
             } else {
-              pos.z = pos.z >= cz ? cz + 1.05 + radius : cz - 1.05 - radius;
+              pos.z = pos.z >= cz ? cz + 1.12 + radius : cz - 1.12 - radius;
             }
           }
         }
@@ -4033,7 +4032,7 @@ export class PurzaEngine {
     this.pcOpen = pcOpen;
     this.phoneOpen = phoneOpen;
     this.anyModalOpen = anyModalOpen;
-    this.fpsHandRig.root.visible = this.gameStarted && !pcOpen && !phoneOpen;
+    this.fpsHandRig.root.visible = this.gameStarted && !pcOpen;
     if (pcOpen || anyModalOpen) this.clearInputs();
     this.updateMonitorScreens();
     this.emitSnapshot();
@@ -4222,7 +4221,7 @@ export class PurzaEngine {
       this.emitSnapshot();
     }
 
-    this.fpsHandRig.root.visible = this.gameStarted && !this.pcOpen && !this.phoneOpen;
+    this.fpsHandRig.root.visible = this.gameStarted && !this.pcOpen;
 
     if (!this.gameStarted) {
       this.titleAngle += dt * 0.16;
@@ -4425,6 +4424,7 @@ export class PurzaEngine {
       });
     }
     this.cheapWalkerDisposables.forEach((d) => d.dispose());
+    this.fpsHandRig.dispose();
     this.thumbStudio.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.host) {

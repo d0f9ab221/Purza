@@ -31,8 +31,10 @@ function sign(text,w,h,x,y,z,ry=0,bg='#15181c',fg='#ffa000'){const c=document.cr
 const DARK=0x2b3036,ORG=0xf28c00,BLK=0x111316,STEEL=0x9aa3ab,LIGHT=0xcfd2d4,BLUE=0x24547e,YEL=0xf2c200;
 const GL={transparent:true,opacity:.22,roughness:.05,metalness:.5,depthWrite:false},MET={metalness:.55,roughness:.4},GLOW={glow:1};
 /* ground, road, parking. Building x -15..15, z -20..20, front at +z */
-slab(GRASS,220,220,0,-.08,0,40,40);slab(ASPH,56,22,0,-.03,31,14,6);slab(ASPH,220,10,0,-.01,48,55,3,{color:0x999999});
-for(let x=-96;x<100;x+=6)B(0xf4f4f4,2.6,.02,.18,x,.01,48);
+slab(GRASS,960,960,0,-.08,0,180,180);slab(ASPH,56,22,0,-.03,31,14,6);slab(ASPH,860,10,0,-.01,48,215,3,{color:0x999999});
+slab(ASPH,860,12,0,-.02,165,215,3,{color:0x8e9298});slab(ASPH,860,12,0,-.02,-125,215,3,{color:0x8e9298});
+slab(ASPH,12,760,-135,-.02,10,3,190,{color:0x8e9298});slab(ASPH,12,760,135,-.02,10,3,190,{color:0x8e9298});
+for(let x=-216;x<220;x+=6)B(0xf4f4f4,2.6,.02,.18,x,.01,48);
 slab(PAVE,34,3,0,.025,21.6,17,1.5);
 for(let i=0;i<=8;i++){const x=i<=4?-19+i*3.4:5.4+(i-5)*3.4+(i>4?0:0);}
 for(const s of[-1,1])for(let i=0;i<=4;i++)B(0xf4f4f4,.12,.02,5.2,s*(4+i*3.4),.01,28);
@@ -195,6 +197,168 @@ for(let x=-14;x<=2;x+=2.6){if(Math.abs(x)>3.4){C(YEL,.18,.9,x,.45,22.7,MET);soli
 for(const z of[12,0,-10]){C(0xd01818,.22,.6,-14.7,1.1,z,MET);B(BLK,.1,.12,.1,-14.7,1.46,z)}
 for(const x of[-13.5,13.5])C(0x8a9299,.18,39,x,5.35,0,MET,PI/2);
 for(let z=-16;z<=16;z+=4)for(const x of[-14.7,14.7])B(0x50575e,.22,5.9,.22,x,2.95,z,MET);
+
+/* 360-degree distant horizon world (zero colliders, zero shadows, instanced for 60fps) */
+(function buildDistantWorldBackdrop(){
+ const dm=new THREE.Matrix4(),dq=new THREE.Quaternion(),de=new THREE.Euler(),dp=new THREE.Vector3(),ds=new THREE.Vector3();
+ const setM=(im,i,x,y,z,sx,sy,sz,ry=0)=>{dm.compose(dp.set(x,y,z),dq.setFromEuler(de.set(0,ry,0)),ds.set(sx,sy,sz));im.setMatrixAt(i,dm)};
+ let rng=4291;const rand=()=>(rng=(rng*16807)%2147483647)/2147483647;
+
+ // 1. 360-degree sculpted mountain range (1 single draw call)
+ const segs=120,rings=4,rRadii=[275,325,380,455],mPos=[],mCol=[],mIdx=[];
+ for(let r=0;r<rings;r++){
+  for(let i=0;i<=segs;i++){
+   const a=(i/segs)*PI*2,baseR=rRadii[r]+Math.sin(a*5+r)*10;
+   let h=-1.5;
+   if(r===1)h=14+Math.sin(a*6+1.1)*6+Math.cos(a*11)*4;
+   else if(r===2)h=42+Math.sin(a*4+.4)*16+Math.cos(a*9+2)*11+Math.sin(a*17)*6;
+   else if(r===3)h=-3;
+   mPos.push(Math.cos(a)*baseR,h,Math.sin(a)*baseR);
+   if(h>54)mCol.push(.84,.88,.93);
+   else if(h>28)mCol.push(.42,.47,.52);
+   else if(h>8)mCol.push(.35,.43,.32);
+   else mCol.push(.32,.44,.26);
+  }
+ }
+ const stride=segs+1;
+ for(let r=0;r<rings-1;r++){
+  for(let i=0;i<segs;i++){
+   const a=r*stride+i,b=a+1,c=(r+1)*stride+i,d=c+1;
+   mIdx.push(a,c,b,b,c,d);
+  }
+ }
+ const mGeo=new THREE.BufferGeometry();
+ mGeo.setAttribute('position',new THREE.Float32BufferAttribute(mPos,3));
+ mGeo.setAttribute('color',new THREE.Float32BufferAttribute(mCol,3));
+ mGeo.setIndex(mIdx);mGeo.computeVertexNormals();
+ const mMesh=new THREE.Mesh(mGeo,new THREE.MeshLambertMaterial({vertexColors:true,flatShading:true}));
+ mMesh.castShadow=mMesh.receiveShadow=false;scene.add(mMesh);
+
+ // 2. Neighborhood Houses & Shops outside playable bounds (4 instanced draw calls)
+ const houseSpecs=[];
+ for(let x=-112;x<=112;x+=26){
+  for(const z of[72,96,124,-62,-88]){
+   if(Math.abs(x)<36&&z<0&&z>-50)continue;
+   const jx=x+(rand()-.5)*6,jz=z+(rand()-.5)*5,w=7+rand()*5,h=3.6+rand()*3.2,d=6.5+rand()*4.5,ry=(Math.floor(rand()*4))*PI/2;
+   houseSpecs.push({x:jx,z:jz,w,h,d,ry});
+  }
+ }
+ for(const sideX of[-54,-82,-108,54,82,108]){
+  for(let z=-90;z<=126;z+=24){
+   if(z>32&&z<62)continue;
+   const jx=sideX+(rand()-.5)*5,jz=z+(rand()-.5)*4,w=7+rand()*5,h=3.6+rand()*3.4,d=6.5+rand()*4,ry=(Math.floor(rand()*4))*PI/2;
+   houseSpecs.push({x:jx,z:jz,w,h,d,ry});
+  }
+ }
+ const hc=houseSpecs.length;
+ const hWallIM=new THREE.InstancedMesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshLambertMaterial({color:0xffffff}),hc);
+ const hRoofIM=new THREE.InstancedMesh(new THREE.ConeGeometry(.76,1,4),new THREE.MeshLambertMaterial({color:0xffffff}),hc);
+ const hWinIM=new THREE.InstancedMesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshLambertMaterial({color:0x1e2d3d}),hc*2);
+ const hCompIM=new THREE.InstancedMesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshLambertMaterial({color:0xc9c3b8}),hc);
+ const wallPalette=[0xf0e6d2,0xe4d5bd,0xdce4ea,0xebd2c0,0xd6dfd0,0xe8e8e6].map(c=>new THREE.Color(c));
+ const roofPalette=[0xb44c36,0x374759,0x6e4736,0x4c5966,0x9a3d2e].map(c=>new THREE.Color(c));
+ houseSpecs.forEach((hs,i)=>{
+  setM(hWallIM,i,hs.x,hs.h/2-.04,hs.z,hs.w,hs.h,hs.d,hs.ry);
+  hWallIM.setColorAt(i,wallPalette[i%wallPalette.length]);
+  const rh=1.7+rand()*.9;
+  setM(hRoofIM,i,hs.x,hs.h+rh/2-.05,hs.z,hs.w*1.12,rh,hs.d*1.12,hs.ry+PI/4);
+  hRoofIM.setColorAt(i,roofPalette[i%roofPalette.length]);
+  setM(hWinIM,i*2,hs.x,hs.h*.56,hs.z,hs.w+0.12,hs.h*.28,hs.d*.62,hs.ry);
+  setM(hWinIM,i*2+1,hs.x,hs.h*.56,hs.z,hs.w*.62,hs.h*.28,hs.d+0.12,hs.ry);
+  setM(hCompIM,i,hs.x,.65,hs.z,hs.w+3.6,1.3,hs.d+3.6,hs.ry);
+ });
+ [hWallIM,hRoofIM,hWinIM,hCompIM].forEach(im=>{
+  im.instanceMatrix.needsUpdate=true;if(im.instanceColor)im.instanceColor.needsUpdate=true;
+  im.computeBoundingSphere();im.castShadow=im.receiveShadow=false;scene.add(im);
+ });
+
+ // 3. Distant City Skyline High-Rises (2 instanced draw calls with facade windows texture)
+ const fc=document.createElement('canvas');fc.width=256;fc.height=512;const fg=fc.getContext('2d');
+ fg.fillStyle='#8c99a8';fg.fillRect(0,0,256,512);
+ for(let y=12;y<500;y+=22){
+  for(let x=10;x<246;x+=22){
+   const lit=(x*7+y*13)%11===0;
+   fg.fillStyle=lit?'#fde68a':((x+y)%5===0?'#334155':'#1e293b');
+   fg.fillRect(x,y,14,14);
+  }
+ }
+ const fTex=new THREE.CanvasTexture(fc);fTex.colorSpace=THREE.SRGBColorSpace;fTex.wrapS=fTex.wrapT=THREE.RepeatWrapping;
+ const skySpecs=[];
+ for(let i=0;i<84;i++){
+  const ang=(i/84)*PI*2+(rand()-.5)*.05;
+  const dist=152+rand()*105;
+  const sx=Math.cos(ang)*dist,sz=Math.sin(ang)*dist;
+  if(Math.abs(sz-48)<12||Math.abs(sz-165)<11||Math.abs(sz+125)<11||Math.abs(sx-135)<11||Math.abs(sx+135)<11)continue;
+  const w=12+rand()*14,d=12+rand()*14,h=22+rand()*60;
+  skySpecs.push({x:sx,z:sz,w,h,d,ry:rand()*PI});
+ }
+ const sc=skySpecs.length;
+ const skyIM=new THREE.InstancedMesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshLambertMaterial({map:fTex}),sc);
+ const crownIM=new THREE.InstancedMesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshLambertMaterial({color:0x475569}),sc);
+ const skyTints=[0xcbd5e1,0x94a3b8,0xb8c7d9,0xd6d3d1,0xa5b4c8].map(c=>new THREE.Color(c));
+ skySpecs.forEach((sk,i)=>{
+  setM(skyIM,i,sk.x,sk.h/2-.1,sk.z,sk.w,sk.h,sk.d,sk.ry);
+  skyIM.setColorAt(i,skyTints[i%skyTints.length]);
+  setM(crownIM,i,sk.x,sk.h+1.8,sk.z,sk.w*.62,3.6,sk.d*.62,sk.ry);
+ });
+ [skyIM,crownIM].forEach(im=>{
+  im.instanceMatrix.needsUpdate=true;if(im.instanceColor)im.instanceColor.needsUpdate=true;
+  im.computeBoundingSphere();im.castShadow=im.receiveShadow=false;scene.add(im);
+ });
+
+ // 4. Roadside & City Highway Billboards / Wallpapers (4 crisp canvas textures + 1 instanced frame)
+ const bbSpecs=[
+  {title:'GRAND AUTO EXPO 2026',sub:'NEXT EXIT 2 KM  •  CITY ARENA',bg:'#0f172a',accent:'#f59e0b',x:-36,z:61,ry:PI},
+  {title:'TURBO MAX 5W-30',sub:'SYNTHETIC ENGINE PROTECTION',bg:'#7f1d1d',accent:'#fbbf24',x:28,z:61,ry:PI},
+  {title:'MEGA CITY MALL',sub:'SHOPPING  •  DINING  •  CINEMA',bg:'#064e3b',accent:'#34d399',x:84,z:63,ry:PI-.18},
+  {title:'PURZA EXPRESSWAY',sub:'DRIVE SAFE  •  STAY IN LANE',bg:'#1e3a8a',accent:'#38bdf8',x:-86,z:63,ry:PI+.18},
+  {title:'CITY MOTORS HUB',sub:'NEW & USED PARTS DISTRICT',bg:'#312e81',accent:'#f472b6',x:-58,z:24,ry:PI/2},
+  {title:'SPEEDWAY TIRES',sub:'GRIP EVERY TURN  •  ALL WEATHER',bg:'#18181b',accent:'#ef4444',x:58,z:24,ry:-PI/2},
+ ];
+ const poleIM=new THREE.InstancedMesh(new THREE.CylinderGeometry(.32,.36,1,8),new THREE.MeshLambertMaterial({color:0x334155}),bbSpecs.length);
+ const backIM=new THREE.InstancedMesh(new THREE.BoxGeometry(12.6,5.8,.45),new THREE.MeshLambertMaterial({color:0x1e293b}),bbSpecs.length);
+ bbSpecs.forEach((bb,i)=>{
+  setM(poleIM,i,bb.x,3.5,bb.z,1,7,1,bb.ry);
+  setM(backIM,i,bb.x,8.2,bb.z,1,1,1,bb.ry);
+  const bc=document.createElement('canvas');bc.width=512;bc.height=256;const bgc=bc.getContext('2d');
+  bgc.fillStyle=bb.bg;bgc.fillRect(0,0,512,256);
+  bgc.fillStyle=bb.accent;bgc.fillRect(0,0,512,18);bgc.fillRect(0,238,512,18);
+  bgc.fillStyle='#ffffff';bgc.textAlign='center';bgc.textBaseline='middle';
+  bgc.font='900 38px sans-serif';bgc.fillText(bb.title,256,108,468);
+  bgc.fillStyle=bb.accent;bgc.font='700 22px sans-serif';bgc.fillText(bb.sub,256,166,468);
+  const bt=new THREE.CanvasTexture(bc);bt.colorSpace=THREE.SRGBColorSpace;
+  const bm=new THREE.Mesh(new THREE.PlaneGeometry(12,5.2),new THREE.MeshBasicMaterial({map:bt}));
+  bm.position.set(bb.x+Math.sin(bb.ry)*.26,8.2,bb.z+Math.cos(bb.ry)*.26);
+  bm.rotation.y=bb.ry;scene.add(bm);
+ });
+ [poleIM,backIM].forEach(im=>{im.instanceMatrix.needsUpdate=true;im.computeBoundingSphere();im.castShadow=im.receiveShadow=false;scene.add(im)});
+
+ // 5. Extended Roadside & Neighborhood Trees (2 instanced draw calls for ~96 trees)
+ const treePts=[];
+ for(let x=-195;x<=195;x+=18){
+  if(Math.abs(x)<30)continue;
+  treePts.push([x,40.4],[x,55.6]);
+ }
+ for(let i=0;i<44;i++){
+  const tx=(rand()-.5)*280,tz=(rand()-.5)*260;
+  if(Math.abs(tx)<42&&tz>-38&&tz<56)continue;
+  if(Math.abs(tz-48)<9)continue;
+  treePts.push([tx,tz]);
+ }
+ const tTrunkIM=new THREE.InstancedMesh(new THREE.CylinderGeometry(.22,.32,1,7),new THREE.MeshLambertMaterial({color:0x6b4a2f}),treePts.length);
+ const tLeafIM=new THREE.InstancedMesh(new THREE.SphereGeometry(1,8,7),new THREE.MeshLambertMaterial({color:0xffffff}),treePts.length);
+ const leafShades=[0x3f7a35,0x49883e,0x346b2c,0x548c44].map(c=>new THREE.Color(c));
+ treePts.forEach(([tx,tz],i)=>{
+  const sc=.85+rand()*.55;
+  setM(tTrunkIM,i,tx,1.2*sc,tz,sc,2.4*sc,sc);
+  setM(tLeafIM,i,tx,3.1*sc,tz,1.65*sc,1.45*sc,1.65*sc);
+  tLeafIM.setColorAt(i,leafShades[i%leafShades.length]);
+ });
+ [tTrunkIM,tLeafIM].forEach(im=>{
+  im.instanceMatrix.needsUpdate=true;if(im.instanceColor)im.instanceColor.needsUpdate=true;
+  im.computeBoundingSphere();im.castShadow=im.receiveShadow=false;scene.add(im);
+ });
+})();
 
 flush();R.shadowMap.needsUpdate=true;
 let high=true,tick=0;
