@@ -21,7 +21,7 @@ const FALLBACK_ONLINE_CUST = {
   name: 'Valued Customer',
   city: 'Pakistan',
   avatarBg: '#1e3a8a',
-  face: '👤',
+  avatarUrl: 'https://randomuser.me/api/portraits/men/11.jpg',
 };
 
 // Safe arithmetic expression evaluator (no eval / no Function constructor)
@@ -524,20 +524,47 @@ export const PurzaShopTabs: React.FC<PurzaShopTabsProps> = ({
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                     <div
                       style={{
-                        width: 40,
-                        height: 40,
+                        width: 42,
+                        height: 42,
                         borderRadius: '50%',
                         background: cust.avatarBg,
+                        overflow: 'hidden',
+                        flexShrink: 0,
+                        border: '2px solid #ffffff',
+                        boxShadow: '0 2px 6px rgba(0,0,0,0.18)',
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
-                        fontSize: 20,
-                        flexShrink: 0,
-                        border: '2px solid #ffffff',
-                        boxShadow: '0 2px 5px rgba(0,0,0,0.16)',
+                        color: '#ffffff',
+                        fontSize: 13,
+                        fontWeight: 800,
                       }}
                     >
-                      {cust.face}
+                      <img
+                        src={cust.avatarUrl || FALLBACK_ONLINE_CUST.avatarUrl}
+                        alt={cust.name}
+                        referrerPolicy="no-referrer"
+                        loading="lazy"
+                        style={{
+                          width: '100%',
+                          height: '100%',
+                          objectFit: 'cover',
+                          display: 'block',
+                        }}
+                        onError={(e) => {
+                          const img = e.currentTarget;
+                          img.style.display = 'none';
+                          if (img.parentElement) {
+                            const initials = cust.name
+                              .split(' ')
+                              .map((w) => w[0])
+                              .slice(0, 2)
+                              .join('')
+                              .toUpperCase();
+                            img.parentElement.textContent = initials || 'C';
+                          }
+                        }}
+                      />
                     </div>
                     <div style={{ minWidth: 0, flex: 1 }}>
                       <div

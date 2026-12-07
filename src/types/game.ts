@@ -60,7 +60,8 @@ export interface OnlineCustomer {
   name: string;
   city: string;
   avatarBg: string;
-  face: string;
+  avatarUrl: string;
+  face?: string;
 }
 
 export interface MarketingOrderItem {

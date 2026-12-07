@@ -653,15 +653,46 @@ export const SmartphoneModal: React.FC<SmartphoneModalProps> = ({
 
                   {/* Orders List */}
                   <div className="flex flex-col gap-2">
-                    {filteredOrders.map((ord) => (
+                    {filteredOrders.map((ord) => {
+                      const custName = ord.customer?.name || 'Online Buyer';
+                      const avatarSrc =
+                        ord.customer?.avatarUrl ||
+                        'https://randomuser.me/api/portraits/men/11.jpg';
+                      return (
                       <div key={ord.id} className="phone-card flex flex-col gap-1.5">
                         <div className="flex items-center justify-between gap-2">
-                          <div className="min-w-0">
-                            <div className="text-[12px] font-bold text-white truncate">
-                              {ord.customer?.name || 'Online Buyer'}
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div
+                              className="w-9 h-9 rounded-full overflow-hidden shrink-0 border border-slate-600/80 flex items-center justify-center text-[11px] font-bold text-white"
+                              style={{ background: ord.customer?.avatarBg || '#1e3a8a' }}
+                            >
+                              <img
+                                src={avatarSrc}
+                                alt={custName}
+                                referrerPolicy="no-referrer"
+                                loading="lazy"
+                                className="w-full h-full object-cover block"
+                                onError={(e) => {
+                                  const img = e.currentTarget;
+                                  img.style.display = 'none';
+                                  if (img.parentElement) {
+                                    img.parentElement.textContent = custName
+                                      .split(' ')
+                                      .map((w) => w[0])
+                                      .slice(0, 2)
+                                      .join('')
+                                      .toUpperCase();
+                                  }
+                                }}
+                              />
                             </div>
-                            <div className="text-[10.5px] text-slate-400 tabular-nums">
-                              {ord.id} · {ord.customer?.city || 'Lahore'} · {ord.status}
+                            <div className="min-w-0">
+                              <div className="text-[12px] font-bold text-white truncate">
+                                {custName}
+                              </div>
+                              <div className="text-[10.5px] text-slate-400 tabular-nums truncate">
+                                {ord.id} · {ord.customer?.city || 'Lahore'} · {ord.status}
+                              </div>
                             </div>
                           </div>
                           <div className="text-[12px] font-extrabold text-emerald-400 tabular-nums shrink-0">
@@ -685,7 +716,8 @@ export const SmartphoneModal: React.FC<SmartphoneModalProps> = ({
                           </button>
                         )}
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}
