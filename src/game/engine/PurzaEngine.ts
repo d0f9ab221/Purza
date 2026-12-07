@@ -138,6 +138,8 @@ interface CustomerAgent {
   hasVipPacking: boolean;
   pendingGrabPid: string | null;
   grabAttachTimer: number;
+  stuckTimer: number;
+  lastCheckPos: THREE.Vector3;
 }
 
 interface CCTVRigRuntime {
@@ -415,9 +417,12 @@ export class PurzaEngine {
   };
 
   private customers: CustomerAgent[] = [];
-  private billingQueue: Array<CustomerAgent | null> = [null, null, null, null];
-  private customerSpawnTimer = 2.0;
+  private billingQueue: CustomerAgent[] = [];
+  private customerSpawnTimer = 1.6;
   private custSpawnCursor = 0;
+  private builtinCustomerReady = false;
+  private builtinWaitElapsed = 0;
+  private officialCustomerEntry: CustomCharGLBEntry | null = null;
 
   private activeBillingCust: CustomerAgent | null = null;
   private changeReturned = 0;
@@ -806,11 +811,12 @@ export class PurzaEngine {
     if (this.customCharGLBs.has(charId)) {
       const entry = this.customCharGLBs.get(charId)!;
       const cloned = SkeletonUtils.clone(entry.scene) as THREE.Group;
+      const allowCustShadow = !this.isSoftwareGl && this.quality !== 'low';
       cloned.traverse((obj) => {
         const m = obj as THREE.Mesh;
         if (m.isMesh) {
-          m.castShadow = true;
-          m.receiveShadow = true;
+          m.castShadow = allowCustShadow;
+          m.receiveShadow = this.quality !== 'low';
           if ((m as THREE.SkinnedMesh).isSkinnedMesh) m.frustumCulled = false;
         }
       });
@@ -909,7 +915,9 @@ export class PurzaEngine {
     let thumbInst: CharacterInstance | null = null;
     if (isChar) {
       thumbInst = this.buildCharacterInstance(modelId);
-      thumbInst.animator.update(0.016, 'counter_wait', 0, false);
+      for (let s = 0; s < 6; s++) {
+        thumbInst.animator.update(0.1, 'counter_wait', 0, false);
+      }
       model = thumbInst.root;
     } else {
       model = this.getPartModel(modelId);
@@ -1388,22 +1396,27 @@ export class PurzaEngine {
 
   private updateCashier(dt: number): void {
     this.cashierGroup.visible = this.gameState.autoCashier;
+    this.compactBillingQueue();
     if (!this.gameState.autoCashier) {
       this.cashierState.busy = false;
       this.cashierState.targetCust = null;
       return;
     }
 
-    const frontCust = this.billingQueue[0];
+    const frontCust = this.billingQueue[0] || null;
     if (!this.cashierState.busy) {
       if (frontCust && frontCust.state === 'waiting_queue') {
         this.cashierState.busy = true;
-        this.cashierState.timer = 1.6;
+        this.cashierState.timer = 1.5;
         this.cashierState.targetCust = frontCust;
         SFX.beep();
       }
     } else {
-      if (!this.cashierState.targetCust || this.cashierState.targetCust.state !== 'waiting_queue') {
+      if (
+        !this.cashierState.targetCust ||
+        this.cashierState.targetCust !== frontCust ||
+        this.cashierState.targetCust.state !== 'waiting_queue'
+      ) {
         this.cashierState.busy = false;
         this.cashierState.targetCust = null;
         return;
@@ -1465,7 +1478,7 @@ export class PurzaEngine {
     corridorPref?: string
   ): THREE.Vector3[] {
     return findWaypointPath(fromPos, toPos, {
-      canSee: (ax, az, bx, bz) => this.hasLineOfSight(ax, az, bx, bz, 0.36),
+      canSee: (ax, az, bx, bz) => this.hasLineOfSight(ax, az, bx, bz, 0.48),
       laneBias,
       corridorPref,
     });
@@ -1556,19 +1569,25 @@ export class PurzaEngine {
       }
     };
 
-    const minSpace = inQueue ? 0.68 : 0.92;
+    const nearQueueTarget = inQueue && dist < 1.35;
+    const minSpace = nearQueueTarget ? 0.50 : inQueue ? 0.64 : 0.92;
     for (let j = 0; j < this.customers.length; j++) {
       if (j === selfCustIdx) continue;
-      considerPedestrian(this.customers[j].pos.x, this.customers[j].pos.z, minSpace, true);
+      const otherC = this.customers[j];
+      if (nearQueueTarget && otherC.state === 'waiting_queue') {
+        considerPedestrian(otherC.pos.x, otherC.pos.z, 0.48, false);
+      } else {
+        considerPedestrian(otherC.pos.x, otherC.pos.z, minSpace, true);
+      }
     }
     if (selfCustIdx !== -1 && this.workerGroup.visible) {
       considerPedestrian(this.workerGroup.position.x, this.workerGroup.position.z, 0.92, true);
     }
-    if (this.cashierGroup.visible) {
+    if (this.cashierGroup.visible && !inQueue && pos.z < 13.2) {
       considerPedestrian(this.cashierGroup.position.x, this.cashierGroup.position.z, 0.9, false);
     }
     if (this.gameStarted) {
-      considerPedestrian(this.player.pos.x, this.player.pos.z, 0.96, false);
+      considerPedestrian(this.player.pos.x, this.player.pos.z, nearQueueTarget ? 0.68 : 0.96, false);
     }
 
     let moveX = dirX * desiredSpeed * speedFactor + sepX;
@@ -1584,7 +1603,7 @@ export class PurzaEngine {
     pos.z += moveZ * dt;
 
     // 3. Hard pedestrian body overlap prevention (never walk through another person)
-    const hardRadius = inQueue ? 0.58 : 0.76;
+    const hardRadius = nearQueueTarget ? 0.42 : inQueue ? 0.54 : 0.76;
     for (let j = 0; j < this.customers.length; j++) {
       if (j === selfCustIdx) continue;
       const other = this.customers[j].pos;
@@ -1592,7 +1611,8 @@ export class PurzaEngine {
       const dz = pos.z - other.z;
       const d = Math.hypot(dx, dz);
       if (d > 0.0001 && d < hardRadius) {
-        const fix = (hardRadius - d) * 0.55;
+        const pushScale = nearQueueTarget && this.customers[j].state === 'leaving' ? 0.25 : 0.55;
+        const fix = (hardRadius - d) * pushScale;
         pos.x += (dx / d) * fix;
         pos.z += (dz / d) * fix;
       }
@@ -1608,11 +1628,12 @@ export class PurzaEngine {
       }
     }
     if (this.gameStarted) {
+      const playerHardR = nearQueueTarget ? 0.54 : 0.78;
       const dx = pos.x - this.player.pos.x;
       const dz = pos.z - this.player.pos.z;
       const d = Math.hypot(dx, dz);
-      if (d > 0.0001 && d < 0.78) {
-        const fix = 0.78 - d;
+      if (d > 0.0001 && d < playerHardR) {
+        const fix = (playerHardR - d) * (nearQueueTarget ? 0.5 : 1.0);
         pos.x += (dx / d) * fix;
         pos.z += (dz / d) * fix;
       }
@@ -1885,6 +1906,8 @@ export class PurzaEngine {
       hasVipPacking: false,
       pendingGrabPid: null,
       grabAttachTimer: 0,
+      stuckTimer: 0,
+      lastCheckPos: rig.root.position.clone(),
     };
     this.sendCustomerToCurrentShelf(cust);
     this.customers.push(cust);
@@ -1893,6 +1916,29 @@ export class PurzaEngine {
   private getCustomerCorridorPref(cust: CustomerAgent): string {
     const mod = cust.id % 3;
     return mod === 0 ? 'showroom_E' : mod === 1 ? 'showroom_C' : 'showroom_W';
+  }
+
+  private getQueueSlotPosition(slotIdx: number): THREE.Vector3 {
+    if (slotIdx <= 3) {
+      const key = 'queue_' + Math.max(0, slotIdx);
+      if (WAYPOINTS[key]) return WAYPOINTS[key].clone();
+    }
+    const overflowIdx = Math.max(0, slotIdx - 3);
+    const x = Math.min(-1.2, -5.2 + overflowIdx * 1.15);
+    return new THREE.Vector3(x, 0, 18.0);
+  }
+
+  private compactBillingQueue(): void {
+    const seen = new Set<CustomerAgent>();
+    this.billingQueue = this.billingQueue.filter((c) => {
+      if (!c || seen.has(c)) return false;
+      if (!this.customers.includes(c) || c.state === 'leaving') return false;
+      seen.add(c);
+      return true;
+    });
+    for (let i = 0; i < this.billingQueue.length; i++) {
+      this.billingQueue[i].queueSlot = i;
+    }
   }
 
   private sendCustomerToCurrentShelf(cust: CustomerAgent): void {
@@ -1907,40 +1953,53 @@ export class PurzaEngine {
     path.push(slot.standPos.clone());
     cust.path = path;
     cust.state = 'to_shelf';
+    cust.stuckTimer = 0;
+    cust.lastCheckPos.copy(cust.pos);
   }
 
   private sendCustomerToQueue(cust: CustomerAgent): void {
-    let slotIdx = this.billingQueue.findIndex((c) => c === null);
-    if (slotIdx === -1) slotIdx = 3;
-    this.billingQueue[slotIdx] = cust;
+    this.compactBillingQueue();
+    if (!this.billingQueue.includes(cust)) {
+      this.billingQueue.push(cust);
+    }
+    const slotIdx = this.billingQueue.indexOf(cust);
     cust.queueSlot = slotIdx;
+    const slotPos = this.getQueueSlotPosition(slotIdx);
     cust.path = this.buildAgentPath(
       cust.pos,
-      WAYPOINTS['queue_' + slotIdx],
-      cust.laneBias * 0.5,
+      slotPos,
+      0,
       this.getCustomerCorridorPref(cust)
     );
     cust.state = 'to_queue';
+    cust.stuckTimer = 0;
+    cust.lastCheckPos.copy(cust.pos);
   }
 
   private shiftQueueForward(): void {
-    for (let i = 0; i < this.billingQueue.length - 1; i++) {
-      if (this.billingQueue[i] === null && this.billingQueue[i + 1] !== null) {
-        const mover = this.billingQueue[i + 1]!;
-        this.billingQueue[i] = mover;
-        this.billingQueue[i + 1] = null;
-        mover.queueSlot = i;
-        mover.path = [WAYPOINTS['queue_' + i].clone()];
+    this.compactBillingQueue();
+    for (let i = 0; i < this.billingQueue.length; i++) {
+      const mover = this.billingQueue[i];
+      const targetPos = this.getQueueSlotPosition(i);
+      mover.queueSlot = i;
+      if (mover.pos.distanceTo(targetPos) > 0.36) {
+        mover.path = this.buildAgentPath(mover.pos, targetPos, 0);
         mover.state = 'to_queue';
+        mover.stuckTimer = 0;
+        mover.lastCheckPos.copy(mover.pos);
       }
     }
   }
 
   private sendCustomerLeave(cust: CustomerAgent, complaint: string | null = null): void {
-    if (cust.queueSlot >= 0 && this.billingQueue[cust.queueSlot] === cust) {
-      this.billingQueue[cust.queueSlot] = null;
-      this.shiftQueueForward();
+    const qIdx = this.billingQueue.indexOf(cust);
+    if (qIdx >= 0) {
+      this.billingQueue.splice(qIdx, 1);
     }
+    cust.queueSlot = -1;
+    cust.state = 'leaving';
+    this.shiftQueueForward();
+
     if (complaint) {
       this.gameState.todayLost++;
       this.gameState.rating = Math.max(1.0, this.gameState.rating - 0.1);
@@ -1954,14 +2013,33 @@ export class PurzaEngine {
       0,
       baseExit.z + (Math.random() - 0.5) * 1.2
     );
-    cust.path = this.buildAgentPath(cust.pos, exitPt, cust.laneBias, this.getCustomerCorridorPref(cust));
-    cust.state = 'leaving';
+    const inCounterLane = cust.pos.x < -3.0 && cust.pos.z > 13.4 && cust.pos.z < 18.8;
+    if (inCounterLane) {
+      const sidestep = WAYPOINTS.counter_front_E.clone();
+      const tailPath = this.buildAgentPath(sidestep, exitPt, cust.laneBias, 'showroom_E');
+      cust.path = [sidestep, ...tailPath];
+    } else {
+      cust.path = this.buildAgentPath(
+        cust.pos,
+        exitPt,
+        cust.laneBias,
+        this.getCustomerCorridorPref(cust)
+      );
+    }
+    cust.stuckTimer = 0;
+    cust.lastCheckPos.copy(cust.pos);
   }
 
   private updateCustomers(dt: number): void {
     const boost = this.getMarketingBoostMultiplier();
+    if (!this.builtinCustomerReady && this.customers.length === 0) {
+      this.builtinWaitElapsed += dt;
+    }
     this.customerSpawnTimer -= dt * boost;
-    if (this.customerSpawnTimer <= 0) {
+    if (
+      this.customerSpawnTimer <= 0 &&
+      (this.builtinCustomerReady || this.builtinWaitElapsed >= 2.5 || this.customers.length > 0)
+    ) {
       this.spawnCustomer();
       this.customerSpawnTimer = (7.2 + Math.random() * 5.0) / Math.max(1, boost * 0.85);
     }
@@ -1979,8 +2057,11 @@ export class PurzaEngine {
         this._cDir.subVectors(target, c.pos);
         this._cDir.y = 0;
         const dist = this._cDir.length();
-        if (dist < 0.24) {
+        const arriveDist = c.state === 'to_queue' && c.path.length === 1 ? 0.36 : 0.24;
+        if (dist < arriveDist) {
           c.path.shift();
+          c.stuckTimer = 0;
+          c.lastCheckPos.copy(c.pos);
         } else {
           moving = true;
           const spd = c.rig.animator.getMoveSpeed(activeWalkStyle) * (c.speedMult || 1);
@@ -1998,6 +2079,58 @@ export class PurzaEngine {
           while (diff > Math.PI) diff -= Math.PI * 2;
           while (diff < -Math.PI) diff += Math.PI * 2;
           c.rig.root.rotation.y += diff * Math.min(1, dt * 8);
+
+          // Progress / anti-stuck watchdog so NPCs never deadlock around counters or shelves
+          const movedSq =
+            (c.pos.x - c.lastCheckPos.x) * (c.pos.x - c.lastCheckPos.x) +
+            (c.pos.z - c.lastCheckPos.z) * (c.pos.z - c.lastCheckPos.z);
+          if (movedSq > 0.026) {
+            c.lastCheckPos.copy(c.pos);
+            c.stuckTimer = 0;
+          } else {
+            c.stuckTimer += dt;
+            if (c.state === 'to_queue') {
+              const slotPos = this.getQueueSlotPosition(Math.max(0, c.queueSlot));
+              const distSlot = Math.hypot(c.pos.x - slotPos.x, c.pos.z - slotPos.z);
+              if (c.stuckTimer > 1.8 && distSlot < 1.35) {
+                c.path = [];
+                moving = false;
+                c.stuckTimer = 0;
+              } else if (c.stuckTimer > 5.2) {
+                c.pos.copy(slotPos);
+                this.resolveCollisions(c.pos, 0.4);
+                c.path = [];
+                moving = false;
+                c.stuckTimer = 0;
+              } else if (c.stuckTimer > 2.2) {
+                c.avoidSide = c.avoidSide === 1 ? -1 : 1;
+                c.path = this.buildAgentPath(c.pos, slotPos, 0);
+                c.stuckTimer = 0.25;
+              }
+            } else if (c.state === 'to_shelf') {
+              if (c.stuckTimer > 8.5) {
+                c.targetIdx++;
+                if (c.targetIdx < c.wantList.length) this.sendCustomerToCurrentShelf(c);
+                else if (c.boughtItems.length > 0) this.sendCustomerToQueue(c);
+                else this.sendCustomerLeave(c, null);
+              } else if (c.stuckTimer > 2.8) {
+                c.avoidSide = c.avoidSide === 1 ? -1 : 1;
+                c.laneBias = -c.laneBias;
+                this.sendCustomerToCurrentShelf(c);
+                c.stuckTimer = 0.25;
+              }
+            } else if (c.state === 'leaving') {
+              if (c.stuckTimer > 9.5) {
+                c.path = [];
+                moving = false;
+              } else if (c.stuckTimer > 2.8) {
+                c.avoidSide = c.avoidSide === 1 ? -1 : 1;
+                const baseExit = Math.random() < 0.5 ? WAYPOINTS.street_L : WAYPOINTS.street_R;
+                c.path = this.buildAgentPath(c.pos, baseExit, 0);
+                c.stuckTimer = 0.25;
+              }
+            }
+          }
         }
       }
 
@@ -3837,8 +3970,14 @@ export class PurzaEngine {
     );
     const nextNum = Math.max(4, ...existingNums) + 1;
     const slot = this.ensureExtraCustomerSlot(`char_cust_${nextNum}`);
+    if (slot) {
+      if (this.officialCustomerEntry && !this.customCharGLBs.has(slot.id)) {
+        this.customCharGLBs.set(slot.id, this.officialCustomerEntry);
+        this.customGLBNames[slot.id] = 'Official Customer (3D)';
+      }
+      this.renderRealThumbnail(slot.id);
+    }
     this.save();
-    if (slot) this.renderRealThumbnail(slot.id);
     SFX.beep();
     this.cb.onToast(`${slot?.name || 'Customer'} slot add ho gaya!`);
     this.emitSnapshot();
@@ -3941,6 +4080,10 @@ export class PurzaEngine {
     if (this.gameState.charClipMap) delete this.gameState.charClipMap[id];
     this.save();
     await deleteGLBFromIDB(id).catch(() => {});
+    if (id.startsWith('char_cust_') && this.officialCustomerEntry) {
+      this.customCharGLBs.set(id, this.officialCustomerEntry);
+      this.customGLBNames[id] = 'Official Customer (3D)';
+    }
     this.renderRealThumbnail(id);
     if (id === 'delivery_truck') this.refreshDeliveryTruckInWorld();
     else if (this.getCharConfig(id)) this.refreshCharacterSlotInWorld(id);
@@ -4024,7 +4167,83 @@ export class PurzaEngine {
         // Ignore broken saved GLB
       }
     }
+    await this.loadBuiltinCustomerGLB();
     this.emitSnapshot();
+  }
+
+  private async loadBuiltinCustomerGLB(): Promise<void> {
+    const primarySlotId = 'char_cust_1';
+    try {
+      const res = await fetch('/assets/aistudio/walking1Model_e58704cd.js');
+      if (!res.ok) throw new Error(`HTTP ${res.status} while loading customer model`);
+      const text = await res.text();
+      if (this.disposed) return;
+
+      const dataIdx = text.indexOf('DATA');
+      if (dataIdx < 0) throw new Error('Customer GLB DATA payload not found');
+      const eqIdx = text.indexOf('=', dataIdx);
+      if (eqIdx < 0) throw new Error('Customer GLB DATA assignment not found');
+      let qStart = eqIdx + 1;
+      while (qStart < text.length && /\s/.test(text[qStart])) qStart++;
+      const quote = text[qStart];
+      if (quote !== '"' && quote !== "'") {
+        throw new Error('Customer GLB DATA quote delimiter not found');
+      }
+      const b64Start = qStart + 1;
+      const b64End = text.indexOf(quote, b64Start);
+      if (b64End < 0) throw new Error('Customer GLB DATA payload unterminated');
+
+      const binStr = atob(text.slice(b64Start, b64End));
+      const bytes = new Uint8Array(binStr.length);
+      for (let i = 0; i < binStr.length; i++) {
+        bytes[i] = binStr.charCodeAt(i);
+      }
+
+      let arrayBuf: ArrayBuffer;
+      if (bytes[0] === 0x1f && bytes[1] === 0x8b && typeof DecompressionStream !== 'undefined') {
+        const ds = new DecompressionStream('gzip');
+        arrayBuf = await new Response(new Blob([bytes]).stream().pipeThrough(ds)).arrayBuffer();
+      } else {
+        arrayBuf = bytes.buffer;
+      }
+      if (this.disposed) return;
+
+      const charCfg = this.getCharConfig(primarySlotId);
+      const parsed = await parseAndNormalizeGLBBuffer(
+        primarySlotId,
+        arrayBuf,
+        charCfg,
+        false,
+        this.gameState.charClipMap?.[primarySlotId]
+      );
+      if (this.disposed) return;
+
+      if (parsed.kind === 'character' && parsed.charEntry) {
+        this.officialCustomerEntry = parsed.charEntry;
+        const custSlots = this.getCustomerSlotIds();
+        const updatedSlots: string[] = [];
+        custSlots.forEach((slotId) => {
+          if (!this.customCharGLBs.has(slotId)) {
+            this.customCharGLBs.set(slotId, parsed.charEntry!);
+            this.customGLBNames[slotId] = 'Official Customer (3D)';
+            updatedSlots.push(slotId);
+          }
+        });
+        this.customers.forEach((c) => {
+          if (!this.customCharGLBs.has(c.charId)) c.charId = primarySlotId;
+        });
+        updatedSlots.forEach((slotId) => {
+          this.refreshCharacterSlotInWorld(slotId);
+          this.renderRealThumbnail(slotId);
+        });
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error('Builtin Customer GLB load failed:', err);
+      this.cb.onError('Customer 3D Load Error', msg);
+    } finally {
+      this.builtinCustomerReady = true;
+    }
   }
 
   // CCTV & Modal Controls

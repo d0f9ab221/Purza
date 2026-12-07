@@ -169,13 +169,13 @@ export const WAYPOINTS_COORDS: Record<string, [number, number, number]> = {
   veranda_R: [2.1, 0, 22.3],
   entrance_in: [0, 0, 17.8],
 
-  counter_approach: [-4.1, 0, 16.5],
+  counter_approach: [-3.65, 0, 16.2],
   counter_front_W: [-7.4, 0, 15.1],
   counter_front_E: [-2.2, 0, 15.1],
-  queue_0: [-5.2, 0, 14.35],
-  queue_1: [-5.2, 0, 15.35],
-  queue_2: [-5.2, 0, 16.35],
-  queue_3: [-5.2, 0, 17.35],
+  queue_0: [-5.2, 0, 14.45],
+  queue_1: [-5.2, 0, 15.55],
+  queue_2: [-5.2, 0, 16.65],
+  queue_3: [-5.2, 0, 17.75],
 
   // Wide right avenue + showroom perimeter corridors clearing both BMW i8 turntables
   // BMW #1 center: [-9, 7.5] (r~2.85), BMW #2 center: [-1.5, 8.0] (r~2.85)
@@ -236,14 +236,14 @@ export const WAYPOINT_EDGES: Record<string, string[]> = {
   queue_2: ['queue_1', 'queue_3', 'counter_approach', 'counter_front_W'],
   queue_3: ['queue_2', 'entrance_in', 'counter_approach', 'counter_front_W'],
 
-  boulevard_S: ['entrance_in', 'counter_approach', 'counter_front_E', 'showroom_E_S', 'showroom_C_S'],
+  boulevard_S: ['entrance_in', 'counter_approach', 'counter_front_E', 'showroom_E_S'],
   showroom_E_S: ['boulevard_S', 'counter_front_E', 'showroom_E_M', 'showroom_C_S'],
   showroom_E_M: ['showroom_E_S', 'boulevard_F'],
   boulevard_F: ['showroom_E_M', 'boulevard_M', 'front_L4'],
   boulevard_M: ['boulevard_F', 'boulevard_B', 'mid_L4'],
   boulevard_B: ['boulevard_M', 'back_L4'],
 
-  showroom_C_S: ['boulevard_S', 'showroom_E_S', 'showroom_C_M', 'counter_front_E'],
+  showroom_C_S: ['showroom_E_S', 'showroom_C_M'],
   showroom_C_M: ['showroom_C_S', 'front_L2', 'front_L3'],
   showroom_W_S: ['showroom_W_M', 'showroom_C_S'],
   showroom_W_M: ['showroom_W_S', 'front_L1'],

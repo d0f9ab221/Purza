@@ -1,33 +1,33 @@
 {
   "save": {
-    "cash": 627400,
+    "cash": 33000,
     "day": 1,
-    "timeMins": 1212,
-    "rating": 4.660000000000002,
-    "xp": 820,
-    "level": 5,
-    "todayCustomers": 25,
-    "todaySales": 585000,
-    "todayProfit": 190270,
+    "timeMins": 540,
+    "rating": 4.5,
+    "xp": 35,
+    "level": 1,
+    "todayCustomers": 0,
+    "todaySales": 0,
+    "todayProfit": 0,
     "autoCashier": true,
     "autoWorker": true,
     "stock": {
-      "oil_filter": 0,
-      "air_filter": 1,
-      "spark_plug": 0,
-      "brake_disc": 0,
-      "shock_absorber": 1,
+      "oil_filter": 3,
+      "air_filter": 3,
+      "spark_plug": 3,
+      "brake_disc": 3,
+      "shock_absorber": 3,
       "radiator": 3,
-      "engine": 0,
-      "headlight": 0,
-      "tyre": 0,
-      "alloy_rim": 0,
-      "battery": 1,
-      "steering_wheel": 0,
-      "silencer": 1,
-      "bumper": 0,
-      "car_door": 0,
-      "seat": 0
+      "engine": 2,
+      "headlight": 3,
+      "tyre": 3,
+      "alloy_rim": 3,
+      "battery": 3,
+      "steering_wheel": 3,
+      "silencer": 3,
+      "bumper": 3,
+      "car_door": 2,
+      "seat": 3
     },
     "prices": {
       "oil_filter": 950,
@@ -48,9 +48,324 @@
       "seat": 12600
     },
     "notes": "Purza Point Daily Notes:\n- Subah low stock check karein\n- Counter 3 PC se wholesale boxes order karein\n- Online marketing orders Delivery Truck par load karke dispatch karein\n- Auto Cashier & Worker status verify karein",
-    "updatedAt": "2026-12-04T21:55:40.958Z"
+    "updatedAt": "2026-12-07T05:30:20.708Z"
   },
   "orders": [
+    {
+      "id": "MKT-5674",
+      "customer": {
+        "name": "Sophia Martinez",
+        "city": "DHA Phase 5, Lahore",
+        "avatarBg": "#047857",
+        "avatarUrl": "https://randomuser.me/api/portraits/women/12.jpg"
+      },
+      "items": [
+        {
+          "partId": "tyre",
+          "qty": 1,
+          "price": 10200
+        }
+      ],
+      "total": 10200,
+      "status": "Pending Online Order",
+      "eta": 57
+    },
+    {
+      "id": "MKT-8624",
+      "customer": {
+        "name": "Scarlett Lopez",
+        "city": "Chaklala Scheme 3, Rawalpindi",
+        "avatarBg": "#f43f5e",
+        "avatarUrl": "https://randomuser.me/api/portraits/women/79.jpg"
+      },
+      "items": [
+        {
+          "partId": "battery",
+          "qty": 1,
+          "price": 11800
+        },
+        {
+          "partId": "oil_filter",
+          "qty": 1,
+          "price": 950
+        }
+      ],
+      "total": 12750,
+      "status": "Pending Online Order",
+      "eta": 54
+    },
+    {
+      "id": "MKT-4914",
+      "customer": {
+        "name": "Henry Allen",
+        "city": "PECHS Block 6, Karachi",
+        "avatarBg": "#10b981",
+        "avatarUrl": "https://randomuser.me/api/portraits/men/68.jpg"
+      },
+      "items": [
+        {
+          "partId": "seat",
+          "qty": 1,
+          "price": 12600
+        }
+      ],
+      "total": 12600,
+      "status": "Pending Online Order",
+      "eta": 51
+    },
+    {
+      "id": "MKT-9373",
+      "customer": {
+        "name": "Aiden Hill",
+        "city": "H-8 Islamabad",
+        "avatarBg": "#3b82f6",
+        "avatarUrl": "https://randomuser.me/api/portraits/men/83.jpg"
+      },
+      "items": [
+        {
+          "partId": "spark_plug",
+          "qty": 1,
+          "price": 700
+        }
+      ],
+      "total": 700,
+      "status": "Pending Online Order",
+      "eta": 48
+    },
+    {
+      "id": "MKT-4606",
+      "customer": {
+        "name": "Victoria Scott",
+        "city": "Bahria Town, Lahore",
+        "avatarBg": "#10b981",
+        "avatarUrl": "https://randomuser.me/api/portraits/women/85.jpg"
+      },
+      "items": [
+        {
+          "partId": "shock_absorber",
+          "qty": 1,
+          "price": 4400
+        },
+        {
+          "partId": "alloy_rim",
+          "qty": 1,
+          "price": 8500
+        }
+      ],
+      "total": 12900,
+      "status": "Pending Online Order",
+      "eta": 45
+    },
+    {
+      "id": "MKT-5507",
+      "customer": {
+        "name": "Noah Smith",
+        "city": "PECHS Block 2, Karachi",
+        "avatarBg": "#7c3aed",
+        "avatarUrl": "https://randomuser.me/api/portraits/men/22.jpg"
+      },
+      "items": [
+        {
+          "partId": "headlight",
+          "qty": 2,
+          "price": 11600
+        },
+        {
+          "partId": "silencer",
+          "qty": 1,
+          "price": 4900
+        }
+      ],
+      "total": 16500,
+      "status": "Pending Online Order",
+      "eta": 42
+    },
+    {
+      "id": "MKT-6028",
+      "customer": {
+        "name": "Sebastian Hernandez",
+        "city": "I-8/4 Islamabad",
+        "avatarBg": "#8b5cf6",
+        "avatarUrl": "https://randomuser.me/api/portraits/men/71.jpg"
+      },
+      "items": [
+        {
+          "partId": "car_door",
+          "qty": 2,
+          "price": 31000
+        }
+      ],
+      "total": 31000,
+      "status": "Pending Online Order",
+      "eta": 39
+    },
+    {
+      "id": "MKT-4962",
+      "customer": {
+        "name": "Benjamin Thomas",
+        "city": "Samanabad, Lahore",
+        "avatarBg": "#ca8a04",
+        "avatarUrl": "https://randomuser.me/api/portraits/men/41.jpg"
+      },
+      "items": [
+        {
+          "partId": "tyre",
+          "qty": 1,
+          "price": 10200
+        }
+      ],
+      "total": 10200,
+      "status": "Pending Online Order",
+      "eta": 36
+    },
+    {
+      "id": "MKT-9205",
+      "customer": {
+        "name": "Benjamin Thomas",
+        "city": "Samanabad, Lahore",
+        "avatarBg": "#ca8a04",
+        "avatarUrl": "https://randomuser.me/api/portraits/men/41.jpg"
+      },
+      "items": [
+        {
+          "partId": "seat",
+          "qty": 1,
+          "price": 12600
+        }
+      ],
+      "total": 12600,
+      "status": "Pending Online Order",
+      "eta": 33
+    },
+    {
+      "id": "MKT-6634",
+      "customer": {
+        "name": "Jack Wright",
+        "city": "Wapda Town, Lahore",
+        "avatarBg": "#14b8a6",
+        "avatarUrl": "https://randomuser.me/api/portraits/men/75.jpg"
+      },
+      "items": [
+        {
+          "partId": "engine",
+          "qty": 1,
+          "price": 36500
+        },
+        {
+          "partId": "bumper",
+          "qty": 1,
+          "price": 7600
+        }
+      ],
+      "total": 44100,
+      "status": "Pending Online Order",
+      "eta": 30
+    },
+    {
+      "id": "MKT-7398",
+      "customer": {
+        "name": "Liam Vance",
+        "city": "F-7/2 Islamabad",
+        "avatarBg": "#b45309",
+        "avatarUrl": "https://randomuser.me/api/portraits/men/14.jpg"
+      },
+      "items": [
+        {
+          "partId": "steering_wheel",
+          "qty": 2,
+          "price": 8600
+        }
+      ],
+      "total": 8600,
+      "status": "Pending Online Order",
+      "eta": 27
+    },
+    {
+      "id": "MKT-7823",
+      "customer": {
+        "name": "Amelia Harris",
+        "city": "University Town, Peshawar",
+        "avatarBg": "#0d9488",
+        "avatarUrl": "https://randomuser.me/api/portraits/women/47.jpg"
+      },
+      "items": [
+        {
+          "partId": "tyre",
+          "qty": 2,
+          "price": 20400
+        },
+        {
+          "partId": "brake_disc",
+          "qty": 1,
+          "price": 3300
+        }
+      ],
+      "total": 23700,
+      "status": "Pending Online Order",
+      "eta": 24
+    },
+    {
+      "id": "MKT-7931",
+      "customer": {
+        "name": "Henry Allen",
+        "city": "PECHS Block 6, Karachi",
+        "avatarBg": "#10b981",
+        "avatarUrl": "https://randomuser.me/api/portraits/men/68.jpg"
+      },
+      "items": [
+        {
+          "partId": "spark_plug",
+          "qty": 1,
+          "price": 700
+        }
+      ],
+      "total": 700,
+      "status": "Pending Online Order",
+      "eta": 21
+    },
+    {
+      "id": "MKT-8677",
+      "customer": {
+        "name": "Harper Lewis",
+        "city": "DHA Phase 2, Islamabad",
+        "avatarBg": "#059669",
+        "avatarUrl": "https://randomuser.me/api/portraits/women/58.jpg"
+      },
+      "items": [
+        {
+          "partId": "bumper",
+          "qty": 2,
+          "price": 15200
+        },
+        {
+          "partId": "car_door",
+          "qty": 1,
+          "price": 15500
+        }
+      ],
+      "total": 30700,
+      "status": "Ready to Load",
+      "eta": 18
+    },
+    {
+      "id": "MKT-6585",
+      "customer": {
+        "name": "Ethan Brooks",
+        "city": "Bahria Town, Islamabad",
+        "avatarBg": "#4338ca",
+        "avatarUrl": "https://randomuser.me/api/portraits/men/18.jpg"
+      },
+      "items": [
+        {
+          "partId": "tyre",
+          "qty": 2,
+          "price": 20400
+        }
+      ],
+      "total": 20400,
+      "status": "Ready to Load",
+      "eta": 15
+    },
     {
       "id": "MKT-3020",
       "customer": {

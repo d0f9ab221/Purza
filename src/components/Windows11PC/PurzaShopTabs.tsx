@@ -911,12 +911,13 @@ export const PurzaShopTabs: React.FC<PurzaShopTabsProps> = ({
                     <div
                       style={{
                         display: 'grid',
-                        gridTemplateColumns: '1fr 1fr',
+                        gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)',
                         gap: 4,
                         background: '#f8fafc',
                         border: '1px solid #cbd5e1',
                         borderRadius: 6,
                         padding: 5,
+                        overflow: 'hidden',
                       }}
                     >
                       {clipRolesMeta.map((r) => (
@@ -928,12 +929,15 @@ export const PurzaShopTabs: React.FC<PurzaShopTabsProps> = ({
                             display: 'flex',
                             flexDirection: 'column',
                             gap: 1,
+                            minWidth: 0,
                           }}
                         >
                           <span>{r.label}:</span>
                           <select
                             value={roles[r.key] || ''}
                             style={{
+                              width: '100%',
+                              minWidth: 0,
                               fontSize: 10,
                               padding: '2px 3px',
                               border: '1px solid #cbd5e1',

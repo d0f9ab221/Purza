@@ -1251,7 +1251,9 @@ export function createCharacterAnimator(
         walk1Weight = THREE.MathUtils.damp(walk1Weight, wantW1 ? 1 : 0, 10, safeDt);
         walk2Weight = THREE.MathUtils.damp(walk2Weight, wantW2 ? 1 : 0, 10, safeDt);
 
-        const needProcWait = Boolean(!idleAction && boneRig && isCounterWait && !isPickup && !isCashierWork);
+        const needProcWait = Boolean(
+          !idleAction && boneRig && ((isCounterWait && !isPickup && !isCashierWork) || (isPickup && !pickAction))
+        );
         waitBlendWeight = THREE.MathUtils.damp(waitBlendWeight, needProcWait ? 1 : 0, 8.5, safeDt);
 
         if (mixer) {
@@ -1294,6 +1296,7 @@ export function createCharacterAnimator(
           const wb = waitBlendWeight;
           const dropL = boneRig.armL ? boneRig.armL.dropRestAngle : 0;
           const dropR = boneRig.armR ? boneRig.armR.dropRestAngle : 0;
+          const pickupReach = isPickup && !pickAction;
 
           blendBonePose(boneRig.thighL, wb, wp.thighL);
           blendBonePose(boneRig.thighR, wb, wp.thighR);
@@ -1301,8 +1304,8 @@ export function createCharacterAnimator(
           blendBonePose(boneRig.shinR, wb, -wp.kneeR);
           blendBonePose(boneRig.armL, wb, wp.armL, dropL);
           blendBonePose(boneRig.foreArmL, wb, wp.elbowL);
-          blendBonePose(boneRig.armR, wb, wp.armR, dropR);
-          blendBonePose(boneRig.foreArmR, wb, wp.elbowR);
+          blendBonePose(boneRig.armR, wb, pickupReach ? 1.08 : wp.armR, dropR);
+          blendBonePose(boneRig.foreArmR, wb, pickupReach ? 0.28 : wp.elbowR);
           if (boneRig.hips) {
             blendBonePose(boneRig.hips, wb, 0, 0, wp.pelvisYaw, 0, wp.hipRoll);
             const wInv = 1 - wb;
@@ -1313,7 +1316,7 @@ export function createCharacterAnimator(
               boneRig.hips.bone.position.y * wInv +
               (boneRig.hipsRestY + wp.hipY / (boneRig.hipsScaleY || 1)) * wb;
           }
-          blendBonePose(boneRig.spine, wb, 0, 0, wp.spineYaw, wp.spineLean);
+          blendBonePose(boneRig.spine, wb, 0, 0, wp.spineYaw, wp.spineLean + (pickupReach ? 0.14 : 0));
           blendBonePose(boneRig.head, wb, 0, 0, wp.headYaw, wp.headPitch);
         }
 
