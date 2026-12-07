@@ -95,7 +95,7 @@ export function parseAndNormalizeGLBBuffer(
               }
               if (
                 parsed?.propertyName === 'position' &&
-                /hips|pelvis|root|armature/i.test(parsed.nodeName || '')
+                /hips?|pelvis|root|armature|rigged/i.test(parsed.nodeName || '')
               ) {
                 const v = track.values;
                 const times = track.times;
@@ -112,14 +112,33 @@ export function parseAndNormalizeGLBBuffer(
                   let maxX = -Infinity;
                   let minZ = Infinity;
                   let maxZ = -Infinity;
+                  let maxAbsCoord = 0;
                   for (let i = 0; i < v.length; i += 3) {
                     if (v[i] < minX) minX = v[i];
                     if (v[i] > maxX) maxX = v[i];
                     if (v[i + 2] < minZ) minZ = v[i + 2];
                     if (v[i + 2] > maxZ) maxZ = v[i + 2];
+                    maxAbsCoord = Math.max(
+                      maxAbsCoord,
+                      Math.abs(v[i]),
+                      Math.abs(v[i + 1]),
+                      Math.abs(v[i + 2])
+                    );
                   }
-                  const spanX = (maxX - minX) * worldZScale;
-                  const spanZ = (maxZ - minZ) * worldZScale;
+                  // Some exporters (e.g. RenderPeople/Mixamo glTF) put cm-unit translation keyframes
+                  // directly on the root node that carries scale=0.01 while parent scale is ~1.0.
+                  const isScaledRootWrapper =
+                    Boolean(targetNode) &&
+                    !(targetNode as THREE.Bone).isBone &&
+                    Math.abs(targetNode!.scale.z) > 0 &&
+                    Math.abs(targetNode!.scale.z) < 0.1 &&
+                    worldZScale > 0.2 &&
+                    maxAbsCoord > 5;
+                  const unitScale = isScaledRootWrapper
+                    ? worldZScale * Math.abs(targetNode!.scale.z)
+                    : worldZScale;
+                  const spanX = (maxX - minX) * unitScale;
+                  const spanZ = (maxZ - minZ) * unitScale;
                   const totalSpan = Math.hypot(spanX, spanZ);
                   if (totalSpan > 0.25) {
                     const dur = Math.max(clonedClip.duration || times[times.length - 1] || 1, 0.05);
@@ -144,16 +163,29 @@ export function parseAndNormalizeGLBBuffer(
                       const tB = ((s + 1) / N) * dur;
                       const [ax, az] = samplePos(tA);
                       const [bx, bz] = samplePos(tB);
-                      const stepDist = Math.hypot(bx - ax, bz - az) * worldZScale;
+                      const stepDist = Math.hypot(bx - ax, bz - az) * unitScale;
                       profile[s] = THREE.MathUtils.clamp(stepDist / Math.max(tB - tA, 0.001), 0.2, 2.2);
                     }
                     clipMeta.walkStepProfile[clonedClip.name] = profile;
 
-                    const x0 = v[0];
-                    const z0 = v[2];
-                    for (let i = 0; i < v.length; i += 3) {
-                      v[i] = x0;
-                      v[i + 2] = z0;
+                    if (isScaledRootWrapper && targetNode) {
+                      const baseX = targetNode.position.x;
+                      const baseY = targetNode.position.y;
+                      const baseZ = targetNode.position.z;
+                      const y0 = v[1];
+                      const selfYScale = Math.abs(targetNode.scale.y || targetNode.scale.z);
+                      for (let i = 0; i < v.length; i += 3) {
+                        v[i] = baseX;
+                        v[i + 1] = baseY + (v[i + 1] - y0) * selfYScale;
+                        v[i + 2] = baseZ;
+                      }
+                    } else {
+                      const x0 = v[0];
+                      const z0 = v[2];
+                      for (let i = 0; i < v.length; i += 3) {
+                        v[i] = x0;
+                        v[i + 2] = z0;
+                      }
                     }
                   }
                 }
@@ -164,11 +196,11 @@ export function parseAndNormalizeGLBBuffer(
 
           const bL = findSkeletonBone(bones, [
             /(?:left|l)[_.\s:-]*(?:up.?leg|upper.?leg|thigh|hip|arm)/i,
-            /(?:thigh|arm)[_.\s:-]*(?:l|left)\b/i,
+            /(?:up.?leg|upper.?leg|thigh|arm)[_.\s:-]*(?:l|left)\b/i,
           ]);
           const bR = findSkeletonBone(bones, [
             /(?:right|r)[_.\s:-]*(?:up.?leg|upper.?leg|thigh|hip|arm)/i,
-            /(?:thigh|arm)[_.\s:-]*(?:r|right)\b/i,
+            /(?:up.?leg|upper.?leg|thigh|arm)[_.\s:-]*(?:r|right)\b/i,
           ]);
           if (bL && bR) {
             const pL = bL.getWorldPosition(new THREE.Vector3());

@@ -423,6 +423,7 @@ export class PurzaEngine {
   private builtinCustomerReady = false;
   private builtinWaitElapsed = 0;
   private officialCustomerEntry: CustomCharGLBEntry | null = null;
+  private officialCustomerEntryB: CustomCharGLBEntry | null = null;
 
   private activeBillingCust: CustomerAgent | null = null;
   private changeReturned = 0;
@@ -3964,6 +3965,23 @@ export class PurzaEngine {
   }
 
   // GLB Studio
+  private getOfficialCustomerForSlot(slotId: string): {
+    entry: CustomCharGLBEntry | null;
+    label: string;
+  } {
+    const num = Number(slotId.replace('char_cust_', '')) || 1;
+    if (num % 2 === 0 && this.officialCustomerEntryB) {
+      return { entry: this.officialCustomerEntryB, label: 'Official Customer 2 (3D)' };
+    }
+    if (this.officialCustomerEntry) {
+      return { entry: this.officialCustomerEntry, label: 'Official Customer (3D)' };
+    }
+    if (this.officialCustomerEntryB) {
+      return { entry: this.officialCustomerEntryB, label: 'Official Customer 2 (3D)' };
+    }
+    return { entry: null, label: 'Official Customer (3D)' };
+  }
+
   addCustomerSlot(): void {
     const existingNums = this.getCustomerSlotIds().map(
       (id) => Number(id.replace('char_cust_', '')) || 0
@@ -3971,9 +3989,10 @@ export class PurzaEngine {
     const nextNum = Math.max(4, ...existingNums) + 1;
     const slot = this.ensureExtraCustomerSlot(`char_cust_${nextNum}`);
     if (slot) {
-      if (this.officialCustomerEntry && !this.customCharGLBs.has(slot.id)) {
-        this.customCharGLBs.set(slot.id, this.officialCustomerEntry);
-        this.customGLBNames[slot.id] = 'Official Customer (3D)';
+      const def = this.getOfficialCustomerForSlot(slot.id);
+      if (def.entry && !this.customCharGLBs.has(slot.id)) {
+        this.customCharGLBs.set(slot.id, def.entry);
+        this.customGLBNames[slot.id] = def.label;
       }
       this.renderRealThumbnail(slot.id);
     }
@@ -4080,9 +4099,12 @@ export class PurzaEngine {
     if (this.gameState.charClipMap) delete this.gameState.charClipMap[id];
     this.save();
     await deleteGLBFromIDB(id).catch(() => {});
-    if (id.startsWith('char_cust_') && this.officialCustomerEntry) {
-      this.customCharGLBs.set(id, this.officialCustomerEntry);
-      this.customGLBNames[id] = 'Official Customer (3D)';
+    if (id.startsWith('char_cust_')) {
+      const def = this.getOfficialCustomerForSlot(id);
+      if (def.entry) {
+        this.customCharGLBs.set(id, def.entry);
+        this.customGLBNames[id] = def.label;
+      }
     }
     this.renderRealThumbnail(id);
     if (id === 'delivery_truck') this.refreshDeliveryTruckInWorld();
@@ -4171,72 +4193,86 @@ export class PurzaEngine {
     this.emitSnapshot();
   }
 
+  private async loadBuiltinCustomerAsset(
+    url: string,
+    slotId: string
+  ): Promise<CustomCharGLBEntry | null> {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status} while loading customer model (${url})`);
+    const text = await res.text();
+    if (this.disposed) return null;
+
+    const dataIdx = text.indexOf('DATA');
+    if (dataIdx < 0) throw new Error('Customer GLB DATA payload not found');
+    const eqIdx = text.indexOf('=', dataIdx);
+    if (eqIdx < 0) throw new Error('Customer GLB DATA assignment not found');
+    let qStart = eqIdx + 1;
+    while (qStart < text.length && /\s/.test(text[qStart])) qStart++;
+    const quote = text[qStart];
+    if (quote !== '"' && quote !== "'") {
+      throw new Error('Customer GLB DATA quote delimiter not found');
+    }
+    const b64Start = qStart + 1;
+    const b64End = text.indexOf(quote, b64Start);
+    if (b64End < 0) throw new Error('Customer GLB DATA payload unterminated');
+
+    const binStr = atob(text.slice(b64Start, b64End));
+    const bytes = new Uint8Array(binStr.length);
+    for (let i = 0; i < binStr.length; i++) {
+      bytes[i] = binStr.charCodeAt(i);
+    }
+
+    let arrayBuf: ArrayBuffer;
+    if (bytes[0] === 0x1f && bytes[1] === 0x8b && typeof DecompressionStream !== 'undefined') {
+      const ds = new DecompressionStream('gzip');
+      arrayBuf = await new Response(new Blob([bytes]).stream().pipeThrough(ds)).arrayBuffer();
+    } else {
+      arrayBuf = bytes.buffer;
+    }
+    if (this.disposed) return null;
+
+    const charCfg = this.getCharConfig(slotId);
+    const parsed = await parseAndNormalizeGLBBuffer(
+      slotId,
+      arrayBuf,
+      charCfg,
+      false,
+      this.gameState.charClipMap?.[slotId]
+    );
+    if (this.disposed) return null;
+    return parsed.kind === 'character' && parsed.charEntry ? parsed.charEntry : null;
+  }
+
   private async loadBuiltinCustomerGLB(): Promise<void> {
-    const primarySlotId = 'char_cust_1';
     try {
-      const res = await fetch('/assets/aistudio/walking1Model_e58704cd.js');
-      if (!res.ok) throw new Error(`HTTP ${res.status} while loading customer model`);
-      const text = await res.text();
+      const [entryA, entryB] = await Promise.all([
+        this.loadBuiltinCustomerAsset('/assets/aistudio/walking1Model_e58704cd.js', 'char_cust_1'),
+        this.loadBuiltinCustomerAsset('/assets/aistudio/walkingModel_f29e1605.js', 'char_cust_2'),
+      ]);
       if (this.disposed) return;
 
-      const dataIdx = text.indexOf('DATA');
-      if (dataIdx < 0) throw new Error('Customer GLB DATA payload not found');
-      const eqIdx = text.indexOf('=', dataIdx);
-      if (eqIdx < 0) throw new Error('Customer GLB DATA assignment not found');
-      let qStart = eqIdx + 1;
-      while (qStart < text.length && /\s/.test(text[qStart])) qStart++;
-      const quote = text[qStart];
-      if (quote !== '"' && quote !== "'") {
-        throw new Error('Customer GLB DATA quote delimiter not found');
-      }
-      const b64Start = qStart + 1;
-      const b64End = text.indexOf(quote, b64Start);
-      if (b64End < 0) throw new Error('Customer GLB DATA payload unterminated');
+      if (entryA) this.officialCustomerEntry = entryA;
+      if (entryB) this.officialCustomerEntryB = entryB;
 
-      const binStr = atob(text.slice(b64Start, b64End));
-      const bytes = new Uint8Array(binStr.length);
-      for (let i = 0; i < binStr.length; i++) {
-        bytes[i] = binStr.charCodeAt(i);
-      }
-
-      let arrayBuf: ArrayBuffer;
-      if (bytes[0] === 0x1f && bytes[1] === 0x8b && typeof DecompressionStream !== 'undefined') {
-        const ds = new DecompressionStream('gzip');
-        arrayBuf = await new Response(new Blob([bytes]).stream().pipeThrough(ds)).arrayBuffer();
-      } else {
-        arrayBuf = bytes.buffer;
-      }
-      if (this.disposed) return;
-
-      const charCfg = this.getCharConfig(primarySlotId);
-      const parsed = await parseAndNormalizeGLBBuffer(
-        primarySlotId,
-        arrayBuf,
-        charCfg,
-        false,
-        this.gameState.charClipMap?.[primarySlotId]
-      );
-      if (this.disposed) return;
-
-      if (parsed.kind === 'character' && parsed.charEntry) {
-        this.officialCustomerEntry = parsed.charEntry;
-        const custSlots = this.getCustomerSlotIds();
-        const updatedSlots: string[] = [];
-        custSlots.forEach((slotId) => {
-          if (!this.customCharGLBs.has(slotId)) {
-            this.customCharGLBs.set(slotId, parsed.charEntry!);
-            this.customGLBNames[slotId] = 'Official Customer (3D)';
+      const custSlots = this.getCustomerSlotIds();
+      const updatedSlots: string[] = [];
+      custSlots.forEach((slotId) => {
+        if (!this.customCharGLBs.has(slotId)) {
+          const def = this.getOfficialCustomerForSlot(slotId);
+          if (def.entry) {
+            this.customCharGLBs.set(slotId, def.entry);
+            this.customGLBNames[slotId] = def.label;
             updatedSlots.push(slotId);
           }
-        });
-        this.customers.forEach((c) => {
-          if (!this.customCharGLBs.has(c.charId)) c.charId = primarySlotId;
-        });
-        updatedSlots.forEach((slotId) => {
-          this.refreshCharacterSlotInWorld(slotId);
-          this.renderRealThumbnail(slotId);
-        });
-      }
+        }
+      });
+      this.customers.forEach((c) => {
+        if (!this.customCharGLBs.has(c.charId)) c.charId = 'char_cust_1';
+      });
+      updatedSlots.forEach((slotId) => {
+        this.refreshCharacterSlotInWorld(slotId);
+        this.renderRealThumbnail(slotId);
+      });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       console.error('Builtin Customer GLB load failed:', err);

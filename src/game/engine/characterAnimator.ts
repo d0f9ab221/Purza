@@ -324,7 +324,7 @@ export function analyzeCharacterRig(cloned: THREE.Object3D): AnalyzedRig | null 
   const charUp = new THREE.Vector3(0, 1, 0);
 
   const raw: RawBoneMap = {
-    hips: findSkeletonBone(bones, [/^mixamorig.*hips$/i, /hips|pelvis/i, /^root$/i]),
+    hips: findSkeletonBone(bones, [/^mixamorig.*hips$/i, /hips?|pelvis/i, /^root$/i]),
     spine: findSkeletonBone(bones, [/spine2|spine1|spine|chest|torso|upper.?body/i]),
     head: findSkeletonBone(bones, [/head\b/i, /head/i]),
     thighL: findSkeletonBone(bones, [
