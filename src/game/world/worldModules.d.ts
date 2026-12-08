@@ -17,9 +17,32 @@ export interface PurzaShowroomSpot {
   speed?: number;
 }
 
+export type PurzaSolidBox =
+  | [number, number, number, number]
+  | [number, number, number, number, number, number];
+
+export interface PurzaUpperDeckSpec {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  y: number;
+}
+
+export interface PurzaStairSpec {
+  minX: number;
+  maxX: number;
+  startZ: number;
+  endZ: number;
+  startY: number;
+  endY: number;
+}
+
 export interface PurzaWorldInstance {
-  solids: Array<[number, number, number, number]>;
-  isBlocked: (x: number, z: number, r?: number) => boolean;
+  solids: PurzaSolidBox[];
+  upperDecks: PurzaUpperDeckSpec[];
+  stairs: PurzaStairSpec[];
+  isBlocked: (x: number, z: number, r?: number, y?: number) => boolean;
   shelves: PurzaShelfSpec[];
   turntables: Array<{ group: THREE.Group; spot: PurzaShowroomSpot }>;
   hemi: THREE.HemisphereLight;
@@ -33,6 +56,7 @@ export interface PurzaWorldInstance {
     entrance: [number, number];
     counters: Array<[number, number]>;
     computer: [number, number, number];
+    upperComputer: [number, number, number];
     delivery: [number, number];
     workshopBays: Array<[number, number]>;
     showroomSpots: PurzaShowroomSpot[];
@@ -40,7 +64,14 @@ export interface PurzaWorldInstance {
 }
 
 declare module './purzaWorld.js' {
-  export type { PurzaShelfSpec, PurzaWorldInstance };
+  export type {
+    PurzaShelfSpec,
+    PurzaShowroomSpot,
+    PurzaSolidBox,
+    PurzaUpperDeckSpec,
+    PurzaStairSpec,
+    PurzaWorldInstance,
+  };
   export function createPurzaWorld(
     R: THREE.WebGLRenderer,
     scene: THREE.Scene,

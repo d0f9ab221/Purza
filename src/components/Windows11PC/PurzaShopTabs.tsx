@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { CCTV_SPECS, PARTS_BY_ID, PARTS_CATALOG, fmtPKR } from '../../data/catalog';
+import { CCTV_SPECS, MARKETING_PRESETS, PARTS_BY_ID, PARTS_CATALOG, fmtPKR } from '../../data/catalog';
 import type { PurzaEngine } from '../../game/engine/PurzaEngine';
 import type { ClipRoles, GameSnapshot, W11AppId } from '../../types/game';
 import { W11Icon } from './W11Icons';
@@ -146,8 +146,14 @@ export const PurzaShopTabs: React.FC<PurzaShopTabsProps> = ({
   };
 
   if (activeTab === 'home') {
-    const lowStock = PARTS_CATALOG.filter((p) => (gameState.stock[p.id] || 0) <= 1);
+    const lowStock = PARTS_CATALOG.filter((p) => (gameState.stock[p.id] || 0) <= 2);
     const totalItemsInStore = PARTS_CATALOG.reduce((s, p) => s + (gameState.stock[p.id] || 0), 0);
+    const maxCap = PARTS_CATALOG.reduce((s, p) => s + p.maxStock, 0);
+    const fillPct = Math.min(100, Math.round((totalItemsInStore / Math.max(1, maxCap)) * 100));
+    const profitMargin =
+      gameState.todaySales > 0
+        ? Math.round((gameState.todayProfit / gameState.todaySales) * 100)
+        : 0;
     return (
       <>
         <div className="sh-kpi-grid">
@@ -160,16 +166,78 @@ export const PurzaShopTabs: React.FC<PurzaShopTabsProps> = ({
           <div className="sh-card">
             <div className="sh-kpi-label">Today Sales</div>
             <div className="sh-kpi-val">{fmtPKR(gameState.todaySales)}</div>
+            <div style={{ fontSize: 10.5, color: '#0369a1', fontWeight: 700, marginTop: 2 }}>
+              Margin: {profitMargin}% ({fmtPKR(gameState.todayProfit)} net)
+            </div>
           </div>
           <div className="sh-card">
-            <div className="sh-kpi-label">Shelves Stock</div>
-            <div className="sh-kpi-val">{totalItemsInStore} Parts</div>
+            <div className="sh-kpi-label">Shelf Capacity ({fillPct}%)</div>
+            <div className="sh-kpi-val">{totalItemsInStore}/{maxCap} Parts</div>
           </div>
           <div className="sh-card">
-            <div className="sh-kpi-label">Online & Rider</div>
+            <div className="sh-kpi-label">Fleet & Shoppers</div>
             <div className="sh-kpi-val">
               {marketingOrders.length} Online • {wholesaleOrders.length} Rider
             </div>
+          </div>
+        </div>
+
+        <div
+          className="sh-card"
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 10,
+            background: '#f8fafc',
+          }}
+        >
+          <div>
+            <div style={{ fontSize: 12.5, fontWeight: 800, color: '#0f172a' }}>
+              Live Operations • 1F Mart + 2F Dyno & Showroom
+            </div>
+            <div style={{ fontSize: 11, color: '#64748b' }}>
+              Active Shoppers: <b>{cctv.customerCount}</b> • Showroom Turntables:{' '}
+              <b>{gameState.turntableSpeedMult === 0 ? 'Paused' : `${gameState.turntableSpeedMult}x`}</b>
+            </div>
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+            {[
+              { lbl: 'Pause Cars', spd: 0 },
+              { lbl: '1x Spin', spd: 1 },
+              { lbl: '2x Spin', spd: 2 },
+            ].map((sp) => (
+              <button
+                key={sp.lbl}
+                type="button"
+                className={gameState.turntableSpeedMult === sp.spd ? 'sh-btn-green' : 'sh-btn-outline'}
+                onClick={() => engine?.setTurntableSpeed(sp.spd)}
+              >
+                {sp.lbl}
+              </button>
+            ))}
+            <button
+              type="button"
+              className={gameState.showroomLightsBoost ? 'sh-btn-green' : 'sh-btn-outline'}
+              onClick={() => engine?.toggleShowroomLights()}
+            >
+              Showroom Lights: {gameState.showroomLightsBoost ? 'BOOST' : 'STD'}
+            </button>
+            <button
+              type="button"
+              className={gameState.autoCashier ? 'sh-btn-green' : 'sh-btn-outline'}
+              onClick={() => engine?.toggleAutoCashier()}
+            >
+              Cashier: {gameState.autoCashier ? 'AUTO' : 'MANUAL'}
+            </button>
+            <button
+              type="button"
+              className={gameState.autoWorker ? 'sh-btn-green' : 'sh-btn-outline'}
+              onClick={() => engine?.toggleAutoWorker()}
+            >
+              Worker: {gameState.autoWorker ? 'AUTO' : 'OFF'}
+            </button>
           </div>
         </div>
 
@@ -179,17 +247,32 @@ export const PurzaShopTabs: React.FC<PurzaShopTabsProps> = ({
               display: 'flex',
               justifyContent: 'space-between',
               alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: 8,
               marginBottom: 8,
             }}
           >
-            <strong style={{ fontSize: 13.5 }}>Low Stock Parts — 1-Tap Wholesale Order</strong>
-            <button
-              type="button"
-              className="sh-btn-green"
-              onClick={() => onNavigateTab('catalog')}
-            >
-              <W11Icon name="crate" size={14} /> Full Wholesale Catalog
-            </button>
+            <strong style={{ fontSize: 13.5 }}>
+              Low Stock Alerts ({lowStock.length}) — Quick Wholesale Order
+            </strong>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {lowStock.length > 0 && (
+                <button
+                  type="button"
+                  className="sh-btn-green"
+                  onClick={() => engine?.restockLowItemsAuto()}
+                >
+                  <W11Icon name="bolt" size={14} /> Auto-Restock All ({lowStock.length})
+                </button>
+              )}
+              <button
+                type="button"
+                className="sh-btn-outline"
+                onClick={() => onNavigateTab('catalog')}
+              >
+                <W11Icon name="crate" size={14} /> Full Wholesale Catalog
+              </button>
+            </div>
           </div>
           {lowStock.length === 0 ? (
             <div style={{ color: '#047857', fontSize: 12.5, fontWeight: 600 }}>
@@ -226,7 +309,7 @@ export const PurzaShopTabs: React.FC<PurzaShopTabsProps> = ({
                             className="sh-btn-green"
                             onClick={() => engine?.buyInstantBox(p.id)}
                           >
-                            1-Tap Order
+                            1-Tap Buy
                           </button>
                           <button
                             type="button"
@@ -275,6 +358,9 @@ export const PurzaShopTabs: React.FC<PurzaShopTabsProps> = ({
           {list.map((p) => {
             const boxCost = p.wholesale * p.boxQty;
             const st = gameState.stock[p.id] || 0;
+            const pct = Math.min(100, Math.round((st / Math.max(1, p.maxStock)) * 100));
+            const curSell = gameState.prices[p.id] ?? p.sell;
+            const unitProfit = curSell - p.wholesale;
             return (
               <div key={p.id} className="sh-prod-card">
                 <div className="sh-prod-thumb">
@@ -285,20 +371,36 @@ export const PurzaShopTabs: React.FC<PurzaShopTabsProps> = ({
                   )}
                 </div>
                 <div style={{ fontSize: 13, fontWeight: 700, color: '#0f172a' }}>{p.name}</div>
-                <div style={{ fontSize: 11, color: '#64748b' }}>
-                  {p.cat} • Box: <b>{p.boxQty} pcs</b> • Stock: {st}/{p.maxStock}
+                <div style={{ fontSize: 10.5, color: '#64748b' }}>
+                  {p.cat} • Box: <b>{p.boxQty} pcs</b> • Margin: +{fmtPKR(unitProfit)}/pc
+                </div>
+                <div style={{ fontSize: 10.5, color: st <= 1 ? '#dc2626' : '#0f766e', fontWeight: 700 }}>
+                  Stock: {st}/{p.maxStock}
+                  <div style={{ height: 4, background: '#e2e8f0', borderRadius: 4, marginTop: 3, overflow: 'hidden' }}>
+                    <div style={{ width: `${pct}%`, height: '100%', background: st <= 1 ? '#dc2626' : '#059669' }} />
+                  </div>
                 </div>
                 <div style={{ fontSize: 13, fontWeight: 800, color: '#047857' }}>
                   {fmtPKR(boxCost)}{' '}
                   <small style={{ fontWeight: 400, color: '#64748b' }}>/box</small>
                 </div>
-                <button
-                  type="button"
-                  className="sh-btn-green"
-                  onClick={() => engine?.addToCart(p.id, 1)}
-                >
-                  + Add Box
-                </button>
+                <div style={{ display: 'flex', gap: 5 }}>
+                  <button
+                    type="button"
+                    className="sh-btn-green"
+                    style={{ flex: 1 }}
+                    onClick={() => engine?.buyInstantBox(p.id)}
+                  >
+                    Buy 1 Box
+                  </button>
+                  <button
+                    type="button"
+                    className="sh-btn-outline"
+                    onClick={() => engine?.addToCart(p.id, 1)}
+                  >
+                    + Cart
+                  </button>
+                </div>
               </div>
             );
           })}
@@ -478,21 +580,77 @@ export const PurzaShopTabs: React.FC<PurzaShopTabsProps> = ({
                 🚚 PurzaCart Online Marketing & Delivery Fleet ({marketingOrders.length} Orders)
               </div>
               <div style={{ fontSize: 11.5, color: '#64748b', marginTop: 2 }}>
-                32+ Verified Online Customer Profiles • Truck 1 baar mein up to 8 online orders load
+                Verified Online Customer Profiles • Truck 1 baar mein up to 8 online orders load
                 karke deliver karega
               </div>
             </div>
-            <button
-              type="button"
-              className="sh-btn-green"
-              disabled={truckActive || readyCount === 0}
-              style={{ height: 34, padding: '0 14px', fontSize: 12 }}
-              onClick={() => engine?.dispatchDeliveryTruck()}
-            >
-              {truckActive
-                ? `Truck ${truckPhase === 'dispatch' ? 'Delivering...' : 'Returning...'}`
-                : '🚚 Load Truck & Dispatch'}
-            </button>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="sh-btn-outline"
+                onClick={() => engine?.packAllMarketingOrders()}
+              >
+                Pack All Pending
+              </button>
+              <button
+                type="button"
+                className="sh-btn-green"
+                disabled={truckActive || readyCount === 0}
+                style={{ height: 34, padding: '0 14px', fontSize: 12 }}
+                onClick={() => engine?.dispatchDeliveryTruck()}
+              >
+                {truckActive
+                  ? `Truck ${truckPhase === 'dispatch' ? 'Delivering...' : 'Returning...'}`
+                  : '🚚 Load Truck & Dispatch'}
+              </button>
+            </div>
+          </div>
+
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+              gap: 8,
+              marginBottom: 12,
+              padding: 10,
+              borderRadius: 8,
+              background: '#f1f5f9',
+              border: '1px solid #cbd5e1',
+            }}
+          >
+            {MARKETING_PRESETS.map((mp) => {
+              const activeCamp = gameState.activeCampaigns.find((c) => c.id === mp.id);
+              return (
+                <div
+                  key={mp.id}
+                  style={{
+                    background: '#ffffff',
+                    borderRadius: 7,
+                    padding: 8,
+                    border: activeCamp ? '1px solid #059669' : '1px solid #e2e8f0',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 4,
+                  }}
+                >
+                  <div style={{ fontSize: 11.5, fontWeight: 800, color: '#0f172a' }}>{mp.name}</div>
+                  <div style={{ fontSize: 10, color: '#64748b' }}>
+                    {mp.channel} • +{mp.instantOrders} Orders • {mp.multiplier}x Traffic
+                  </div>
+                  <button
+                    type="button"
+                    className={activeCamp ? 'sh-btn-outline' : 'sh-btn-green'}
+                    disabled={Boolean(activeCamp)}
+                    style={{ marginTop: 2, fontSize: 10.5 }}
+                    onClick={() => engine?.launchMarketingCampaign(mp.id)}
+                  >
+                    {activeCamp
+                      ? `LIVE (${Math.ceil(activeCamp.remainingSec)}s)`
+                      : `Run Ad • ${fmtPKR(mp.cost)}`}
+                  </button>
+                </div>
+              );
+            })}
           </div>
 
           <div
@@ -629,22 +787,72 @@ export const PurzaShopTabs: React.FC<PurzaShopTabsProps> = ({
     );
     return (
       <div className="sh-card">
-        <div style={{ fontSize: 13.5, fontWeight: 800, marginBottom: 10 }}>
-          Set Selling Prices (Customer Price Tags)
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: 8,
+            marginBottom: 10,
+          }}
+        >
+          <div>
+            <div style={{ fontSize: 13.5, fontWeight: 800 }}>
+              Pricing & Margin Studio (Live Customer Price Tags)
+            </div>
+            <div style={{ fontSize: 11, color: '#64748b' }}>
+              Note: 40% se zyada markup par customers price high dekh kar wapas ja sakte hain.
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="sh-btn-outline"
+              onClick={() => engine?.applyGlobalMarkup(15)}
+            >
+              +15% Volume
+            </button>
+            <button
+              type="button"
+              className="sh-btn-green"
+              onClick={() => engine?.applyGlobalMarkup(30)}
+            >
+              +30% Optimal
+            </button>
+            <button
+              type="button"
+              className="sh-btn-outline"
+              onClick={() => engine?.applyGlobalMarkup(38)}
+            >
+              +38% Max Safe
+            </button>
+            <button
+              type="button"
+              className="sh-btn-outline"
+              onClick={() => engine?.applyGlobalMarkup('market')}
+            >
+              Reset MRP
+            </button>
+          </div>
         </div>
         <div className="sh-table-wrap">
           <table className="sh-table">
             <thead>
               <tr>
                 <th>Purza</th>
-                <th>Cost Price</th>
-                <th>Market Rate</th>
+                <th>Cost</th>
+                <th>Market MRP</th>
+                <th>Profit / Margin</th>
                 <th>Your Sell Price (PKR)</th>
               </tr>
             </thead>
             <tbody>
               {list.map((p) => {
                 const cur = gameState.prices[p.id] ?? p.sell;
+                const unitProfit = cur - p.wholesale;
+                const marginPct = Math.round((unitProfit / Math.max(1, p.wholesale)) * 100);
+                const overPriced = cur > p.sell * 1.4;
                 return (
                   <tr key={p.id}>
                     <td>
@@ -652,6 +860,15 @@ export const PurzaShopTabs: React.FC<PurzaShopTabsProps> = ({
                     </td>
                     <td>{fmtPKR(p.wholesale)}</td>
                     <td style={{ color: '#64748b' }}>{fmtPKR(p.sell)}</td>
+                    <td
+                      style={{
+                        color: overPriced ? '#dc2626' : unitProfit >= 0 ? '#047857' : '#dc2626',
+                        fontWeight: 700,
+                      }}
+                    >
+                      {fmtPKR(unitProfit)} ({marginPct}%)
+                      {overPriced ? ' ⚠' : ''}
+                    </td>
                     <td>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
                         <button
@@ -690,6 +907,29 @@ export const PurzaShopTabs: React.FC<PurzaShopTabsProps> = ({
   }
 
   if (activeTab === 'analytics') {
+    const catMap = new Map<string, { retailVal: number; costVal: number; units: number }>();
+    let totalCostVal = 0;
+    let totalRetailVal = 0;
+    PARTS_CATALOG.forEach((p) => {
+      const q = gameState.stock[p.id] || 0;
+      const sell = gameState.prices[p.id] || p.sell;
+      const cVal = q * p.wholesale;
+      const rVal = q * sell;
+      totalCostVal += cVal;
+      totalRetailVal += rVal;
+      const prev = catMap.get(p.cat) || { retailVal: 0, costVal: 0, units: 0 };
+      prev.retailVal += rVal;
+      prev.costVal += cVal;
+      prev.units += q;
+      catMap.set(p.cat, prev);
+    });
+    const catStats = Array.from(catMap.entries()).map(([cat, v]) => ({ cat, ...v }));
+    const maxRetailCat = Math.max(1, ...catStats.map((c) => c.retailVal));
+    const marginPct =
+      gameState.todaySales > 0
+        ? ((gameState.todayProfit / gameState.todaySales) * 100).toFixed(1)
+        : '0.0';
+
     return (
       <>
         <div className="sh-kpi-grid">
@@ -700,21 +940,52 @@ export const PurzaShopTabs: React.FC<PurzaShopTabsProps> = ({
             </div>
           </div>
           <div className="sh-card">
-            <div className="sh-kpi-label">Net Profit</div>
+            <div className="sh-kpi-label">Net Profit ({marginPct}%)</div>
             <div className="sh-kpi-val" style={{ color: '#0284c7' }}>
               {fmtPKR(gameState.todayProfit)}
             </div>
           </div>
           <div className="sh-card">
-            <div className="sh-kpi-label">Served Customers</div>
-            <div className="sh-kpi-val">{gameState.todayCustomers}</div>
-          </div>
-          <div className="sh-card">
-            <div className="sh-kpi-label">Lost Sales</div>
-            <div className="sh-kpi-val" style={{ color: '#dc2626' }}>
-              {gameState.todayLost}
+            <div className="sh-kpi-label">Inventory Retail Worth</div>
+            <div className="sh-kpi-val">{fmtPKR(totalRetailVal)}</div>
+            <div style={{ fontSize: 10.5, color: '#64748b' }}>
+              Cost Basis: {fmtPKR(totalCostVal)}
             </div>
           </div>
+          <div className="sh-card">
+            <div className="sh-kpi-label">Served / Lost</div>
+            <div className="sh-kpi-val">
+              {gameState.todayCustomers} / <span style={{ color: '#dc2626' }}>{gameState.todayLost}</span>
+            </div>
+          </div>
+        </div>
+
+        <div className="sh-card">
+          <div style={{ fontSize: 13.5, fontWeight: 800, marginBottom: 8 }}>
+            Inventory Stock Value by Department
+          </div>
+          <svg
+            viewBox="0 0 640 165"
+            style={{ width: '100%', height: 155, display: 'block' }}
+            aria-label="Category stock valuation chart"
+          >
+            {catStats.map((cs, idx) => {
+              const barW = Math.max(4, Math.round((cs.retailVal / maxRetailCat) * 380));
+              const y = idx * 17 + 6;
+              return (
+                <g key={cs.cat}>
+                  <text x="4" y={y + 11} fontSize="10.5" fontWeight="700" fill="#334155">
+                    {cs.cat}
+                  </text>
+                  <rect x="96" y={y + 1} width="380" height="12" rx="3" fill="#e2e8f0" />
+                  <rect x="96" y={y + 1} width={barW} height="12" rx="3" fill="#059669" />
+                  <text x="484" y={y + 11} fontSize="10" fontWeight="700" fill="#0f172a">
+                    {fmtPKR(cs.retailVal)} ({cs.units}u)
+                  </text>
+                </g>
+              );
+            })}
+          </svg>
         </div>
 
         <div className="sh-card">
@@ -723,7 +994,8 @@ export const PurzaShopTabs: React.FC<PurzaShopTabsProps> = ({
           </div>
           <div style={{ fontSize: 12.5, color: '#334155', lineHeight: 1.7 }}>
             <div>
-              Store Level: <b>Level {gameState.level}</b> ({gameState.xp} XP)
+              Store Level: <b>Level {gameState.level}</b> ({gameState.xp} XP) • Ad Reach:{' '}
+              <b>{gameState.marketingReachTotal.toLocaleString()}</b>
             </div>
             <div>
               Store Rating:{' '}
@@ -733,11 +1005,8 @@ export const PurzaShopTabs: React.FC<PurzaShopTabsProps> = ({
             </div>
             <div>
               Auto Cashier:{' '}
-              <b>{gameState.autoCashier ? 'Active (Auto Billing)' : 'OFF (Manual)'}</b>
-            </div>
-            <div>
-              Auto Stocking Worker:{' '}
-              <b>{gameState.autoWorker ? 'Active (Auto Shelf Fill)' : 'OFF (Manual)'}</b>
+              <b>{gameState.autoCashier ? 'Active (Auto Billing)' : 'OFF (Manual)'}</b> • Auto
+              Worker: <b>{gameState.autoWorker ? 'Active (Auto Shelf Fill)' : 'OFF'}</b>
             </div>
           </div>
         </div>

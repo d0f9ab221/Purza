@@ -7,9 +7,11 @@ import {
 } from '../data/catalog';
 import type { PurzaEngine } from '../game/engine/PurzaEngine';
 import type { GameSnapshot } from '../types/game';
+import { GtaCargoMap } from './GtaCargoMap';
 
 export type PhoneAppId =
   | 'home'
+  | 'map'
   | 'marketing'
   | 'orders'
   | 'details'
@@ -51,6 +53,8 @@ export const SmartphoneModal: React.FC<SmartphoneModalProps> = ({
     wholesaleOrders,
     truckActive,
     truckPhase,
+    truckTelemetry,
+    playerPose,
     cctv,
     isMuted,
   } = snapshot;
@@ -113,6 +117,7 @@ export const SmartphoneModal: React.FC<SmartphoneModalProps> = ({
 
   const appMeta: Record<PhoneAppId, { title: string; subtitle: string }> = {
     home: { title: 'PurzaOS', subtitle: 'Mobile Store Command' },
+    map: { title: 'Cargo GPS', subtitle: 'Los Santos Live Fleet Radar' },
     marketing: { title: 'AdManager', subtitle: 'Campaigns & Traffic Boost' },
     orders: { title: 'Online Orders', subtitle: 'Pack & Truck Dispatch' },
     details: { title: 'Store Pulse', subtitle: 'Revenue, Profit & Stock' },
@@ -125,6 +130,18 @@ export const SmartphoneModal: React.FC<SmartphoneModalProps> = ({
 
   const renderAppIcon = (id: PhoneAppId) => {
     switch (id) {
+      case 'map':
+        return (
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+            <path
+              d="M3 6.5L9 4L15 6.5L21 4V17.5L15 20L9 17.5L3 20V6.5Z"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinejoin="round"
+            />
+            <circle cx="12" cy="11" r="2.3" fill="currentColor" />
+          </svg>
+        );
       case 'marketing':
         return (
           <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
@@ -239,16 +256,22 @@ export const SmartphoneModal: React.FC<SmartphoneModalProps> = ({
     badge?: number | string;
   }> = [
     {
-      id: 'marketing',
-      label: 'Marketing',
-      bg: 'linear-gradient(145deg, #f59e0b, #d97706)',
-      badge: gameState.activeCampaigns.length > 0 ? `${gameState.activeCampaigns.length}` : undefined,
+      id: 'map',
+      label: 'Cargo GPS',
+      bg: 'linear-gradient(145deg, #22c55e, #15803d)',
+      badge: truckActive ? 'LIVE' : readyOrders.length > 0 ? `${Math.min(8, readyOrders.length)}` : undefined,
     },
     {
       id: 'orders',
       label: 'Orders',
       bg: 'linear-gradient(145deg, #10b981, #047857)',
       badge: readyOrders.length + pendingOrders.length,
+    },
+    {
+      id: 'marketing',
+      label: 'Marketing',
+      bg: 'linear-gradient(145deg, #f59e0b, #d97706)',
+      badge: gameState.activeCampaigns.length > 0 ? `${gameState.activeCampaigns.length}` : undefined,
     },
     {
       id: 'details',
@@ -383,7 +406,7 @@ export const SmartphoneModal: React.FC<SmartphoneModalProps> = ({
             </div>
 
             {/* Scrollable Screen Body */}
-            <div className="phone-content">
+            <div className={`phone-content ${activeApp === 'map' ? 'phone-content-map' : ''}`}>
               {activeApp === 'home' && (
                 <div className="flex flex-col gap-3">
                   {/* Live Store Summary Widget */}
@@ -410,17 +433,23 @@ export const SmartphoneModal: React.FC<SmartphoneModalProps> = ({
                     <div className="grid grid-cols-3 gap-1.5 mt-3">
                       <button
                         type="button"
-                        className="phone-quick-btn bg-amber-500 text-slate-950 font-bold"
-                        onClick={() => setActiveApp('marketing')}
+                        className="phone-quick-btn bg-emerald-500 text-slate-950 font-bold"
+                        onClick={() => setActiveApp('map')}
                       >
-                        {activeBoostMult > 1 ? `Ads ${activeBoostMult.toFixed(1)}x` : 'Run Ads'}
+                        {truckActive ? `GPS ${truckTelemetry.speedKmh}km/h` : 'Truck GPS'}
                       </button>
                       <button
                         type="button"
-                        className="phone-quick-btn bg-emerald-500 text-slate-950 font-bold"
-                        onClick={() => engine?.dispatchDeliveryTruck()}
+                        className="phone-quick-btn bg-amber-500 text-slate-950 font-bold"
+                        onClick={() => {
+                          if (truckActive) {
+                            setActiveApp('map');
+                          } else {
+                            engine?.dispatchDeliveryTruck();
+                          }
+                        }}
                       >
-                        {truckActive ? 'Truck Out' : `Ship (${readyOrders.length})`}
+                        {truckActive ? 'Live Route' : `Ship (${readyOrders.length})`}
                       </button>
                       <button
                         type="button"
@@ -432,7 +461,36 @@ export const SmartphoneModal: React.FC<SmartphoneModalProps> = ({
                     </div>
                   </div>
 
-                  {/* Iconic 8-App Grid */}
+                  {/* Compact Live TAM 80 Truck GPS Tracker Card */}
+                  <button
+                    type="button"
+                    onClick={() => setActiveApp('map')}
+                    className="phone-card w-full text-left flex items-center justify-between gap-2 hover:border-emerald-500/60 transition-colors cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 text-[11.5px] font-bold text-white">
+                        <span
+                          className={`inline-block w-2 h-2 rounded-full ${
+                            truckActive ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'
+                          }`}
+                        />
+                        <span>TAM 80 Flatbed</span>
+                        <span className="text-slate-400 font-semibold tabular-nums">
+                          · {truckTelemetry.loadedBoxes}/8 Boxes
+                        </span>
+                      </div>
+                      <div className="text-[10.5px] text-slate-400 truncate mt-0.5 tabular-nums">
+                        {truckActive
+                          ? `${truckTelemetry.destinationName} · ${truckTelemetry.speedKmh} km/h · ETA ${truckTelemetry.etaSec}s`
+                          : 'Loading Dock par tayyar · Real GTA GPS Map kholein'}
+                      </div>
+                    </div>
+                    <span className="text-[11px] font-bold text-emerald-400 shrink-0">
+                      Map →
+                    </span>
+                  </button>
+
+                  {/* Iconic App Grid */}
                   <div className="phone-icon-grid">
                     {launcherApps.map((app) => (
                       <button
@@ -496,6 +554,17 @@ export const SmartphoneModal: React.FC<SmartphoneModalProps> = ({
                     </div>
                   )}
                 </div>
+              )}
+
+              {activeApp === 'map' && (
+                <GtaCargoMap
+                  truck={truckTelemetry}
+                  player={playerPose}
+                  pendingCount={pendingOrders.length}
+                  readyCount={readyOrders.length}
+                  onPackAll={() => engine?.packAllMarketingOrders()}
+                  onDispatch={() => engine?.dispatchDeliveryTruck()}
+                />
               )}
 
               {activeApp === 'marketing' && (
@@ -1116,11 +1185,11 @@ export const SmartphoneModal: React.FC<SmartphoneModalProps> = ({
               </button>
               <button
                 type="button"
-                className={`phone-dock-btn ${activeApp === 'marketing' ? 'active' : ''}`}
-                onClick={() => setActiveApp('marketing')}
+                className={`phone-dock-btn ${activeApp === 'map' ? 'active' : ''}`}
+                onClick={() => setActiveApp('map')}
               >
-                {renderAppIcon('marketing')}
-                <span>Ads</span>
+                {renderAppIcon('map')}
+                <span>GPS Map</span>
               </button>
               <button
                 type="button"
@@ -1132,11 +1201,11 @@ export const SmartphoneModal: React.FC<SmartphoneModalProps> = ({
               </button>
               <button
                 type="button"
-                className={`phone-dock-btn ${activeApp === 'details' ? 'active' : ''}`}
-                onClick={() => setActiveApp('details')}
+                className={`phone-dock-btn ${activeApp === 'marketing' ? 'active' : ''}`}
+                onClick={() => setActiveApp('marketing')}
               >
-                {renderAppIcon('details')}
-                <span>Details</span>
+                {renderAppIcon('marketing')}
+                <span>Ads</span>
               </button>
             </div>
 

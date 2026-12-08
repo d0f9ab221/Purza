@@ -167,6 +167,40 @@ export interface CCTVTelemetrySnapshot {
   camId: string;
 }
 
+export interface MapWaypoint {
+  id: string;
+  name: string;
+  zone: string;
+  x: number;
+  z: number;
+  kind: 'mart' | 'drop' | 'highway';
+}
+
+export interface TruckTelemetry {
+  active: boolean;
+  phase: 'idle' | 'dispatch' | 'return';
+  x: number;
+  z: number;
+  yaw: number;
+  speedKmh: number;
+  progress: number;
+  routeIndex: number;
+  loadedBoxes: number;
+  deliveredStops: number;
+  totalStops: number;
+  destinationName: string;
+  etaSec: number;
+  waypoints: Array<{ x: number; z: number }>;
+  dropStops: MapWaypoint[];
+}
+
+export interface PlayerMapPose {
+  x: number;
+  z: number;
+  yaw: number;
+  floor: '1F' | '2F' | 'OUTSIDE';
+}
+
 export interface GameSnapshot {
   gameStarted: boolean;
   isFullscreen: boolean;
@@ -182,6 +216,8 @@ export interface GameSnapshot {
   wholesaleOrders: WholesaleOrder[];
   truckActive: boolean;
   truckPhase: 'idle' | 'dispatch' | 'return';
+  truckTelemetry: TruckTelemetry;
+  playerPose: PlayerMapPose;
   pcCart: CartItem[];
   thumbnails: Record<string, string>;
   glbInfo: Record<string, GLBSlotRuntimeInfo>;
