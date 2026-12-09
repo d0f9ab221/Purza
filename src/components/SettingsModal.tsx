@@ -125,6 +125,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <button
             type="button"
             className="secondary-btn"
+            id="btn-replay-tutorial"
+            style={{ flex: 1, height: 34, fontSize: 11.5 }}
+            onClick={() => {
+              engine?.restartTutorial();
+              onClose();
+            }}
+          >
+            Replay Guide
+          </button>
+          <button
+            type="button"
+            className="secondary-btn"
             id="btn-reset-pos"
             style={{ flex: 1, height: 34, fontSize: 11.5 }}
             onClick={() => {

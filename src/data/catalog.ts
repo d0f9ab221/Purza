@@ -211,20 +211,28 @@ export const WAYPOINTS_COORDS: Record<string, [number, number, number]> = {
   b_L3: [-2.85, 0, -9.5],
   b_L4: [1.35, 0, -9.5],
 
-  back_L1: [-10.65, 0, -14.2],
-  back_L2: [-6.75, 0, -14.2],
-  back_L3: [-2.85, 0, -14.2],
-  back_L4: [1.35, 0, -14.2],
+  back_L1: [-10.65, 0, -14.0],
+  back_L2: [-6.75, 0, -14.0],
+  back_L3: [-2.85, 0, -14.0],
+  back_L4: [1.35, 0, -14.0],
 
-  worker_rest: [-2.85, 0, -15.0],
+  store_entry: [0.2, 0, -15.6],
+  store_R_C: [-5.0, 0, -16.8],
+  store_R_W: [-11.2, 0, -16.8],
+  worker_rest: [3.2, 0, -16.5],
+
+  truck_approach: [7.2, 0, 23.6],
+  truck_dock: [11.8, 0, 29.6],
 };
 
 export const WAYPOINT_EDGES: Record<string, string[]> = {
   street_L: ['veranda_L', 'veranda_door'],
   street_R: ['veranda_R', 'veranda_door'],
   veranda_L: ['street_L', 'veranda_door'],
-  veranda_R: ['street_R', 'veranda_door'],
-  veranda_door: ['street_L', 'street_R', 'veranda_L', 'veranda_R', 'entrance_in'],
+  veranda_R: ['street_R', 'veranda_door', 'truck_approach'],
+  veranda_door: ['street_L', 'street_R', 'veranda_L', 'veranda_R', 'entrance_in', 'truck_approach'],
+  truck_approach: ['veranda_R', 'veranda_door', 'truck_dock'],
+  truck_dock: ['truck_approach'],
   entrance_in: ['veranda_door', 'boulevard_S', 'showroom_C_S', 'showroom_E_S'],
 
   showroom_C_S: ['entrance_in', 'boulevard_S', 'counter_approach', 'showroom_E_S'],
@@ -243,7 +251,7 @@ export const WAYPOINT_EDGES: Record<string, string[]> = {
   showroom_E_M: ['showroom_E_S', 'showroom_C_M', 'front_L3', 'boulevard_F'],
   boulevard_F: ['showroom_E_M', 'boulevard_M', 'front_L4'],
   boulevard_M: ['boulevard_F', 'boulevard_B', 'mid_L4'],
-  boulevard_B: ['boulevard_M', 'back_L4'],
+  boulevard_B: ['boulevard_M', 'back_L4', 'store_entry'],
 
   showroom_W_S: ['showroom_W_M', 'queue_0', 'queue_1', 'counter_front_E'],
   showroom_W_M: ['showroom_W_S', 'counter_front_E', 'front_L1'],
@@ -270,10 +278,13 @@ export const WAYPOINT_EDGES: Record<string, string[]> = {
 
   back_L1: ['b_L1', 'back_L2'],
   back_L2: ['b_L2', 'back_L1', 'back_L3'],
-  back_L3: ['b_L3', 'back_L2', 'back_L4', 'worker_rest'],
-  back_L4: ['b_L4', 'back_L3', 'boulevard_B'],
+  back_L3: ['b_L3', 'back_L2', 'back_L4'],
+  back_L4: ['b_L4', 'back_L3', 'boulevard_B', 'store_entry'],
 
-  worker_rest: ['back_L3'],
+  store_entry: ['boulevard_B', 'back_L4', 'store_R_C', 'worker_rest'],
+  store_R_C: ['store_entry', 'store_R_W', 'worker_rest'],
+  store_R_W: ['store_R_C'],
+  worker_rest: ['store_entry', 'store_R_C'],
 };
 
 export const LANE_X: Record<string, number> = {

@@ -41,6 +41,10 @@ slab(ASPH,12,760,-135,-.02,10,3,190,{color:0x8e9298});slab(ASPH,12,760,135,-.02,
 for(let x=-216;x<220;x+=6)B(0xf4f4f4,2.6,.02,.18,x,.012,48);
 slab(PAVE,34,3.4,0,.028,21.4,17,1.7);
 for(const s of[-1,1])for(let i=0;i<=4;i++)B(0xf4f4f4,.12,.02,5.2,s*(4+i*3.4),.006,28);
+/* TAM 80 Delivery Truck Loading Bay Markings (outside East Service Bay) */
+for(const dx of[-1.95,1.95])B(0xf59e0b,.16,.024,7.4,14.5+dx,.01,30.5);
+for(const dz of[-3.7,3.7])B(0xf59e0b,4.06,.024,.16,14.5,.01,30.5+dz);
+sign('TAM-80 LOADING DOCK',3.8,.52,14.5,3.75,20.22,0,'#0f172a','#fbbf24');
 
 const carGeo={};
 function mergeByMaterial(root,cast=true){root.updateMatrixWorld(true);const inv=new THREE.Matrix4().copy(root.matrixWorld).invert(),by=new Map();root.traverse(o=>{if(!o.isMesh)return;const g=o.geometry.index?o.geometry.toNonIndexed():o.geometry.clone();g.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv,o.matrixWorld));if(!by.has(o.material))by.set(o.material,[]);by.get(o.material).push(g)});root.clear();for(const[mat,list]of by){const k=new THREE.Mesh(mergeGeometries(list),mat);k.castShadow=cast;k.receiveShadow=true;root.add(k)}return root}
@@ -161,10 +165,33 @@ SEC.forEach((n,i)=>{const col=i%4,row=i/4|0,x=-12.6+col*3.9,z=-1.5-row*8,len=6;
  for(const y of[.25,1,1.75,2.5])B(0x7c858d,1,.06,len+.1,x,y,z,MET);B(ORG,.06,.12,len,x+.52,2.5,z);B(ORG,.06,.12,len,x-.52,2.5,z);
  solid(x,z,1.1,len+.2,-1,3.9);board(n,x,3.4,z+len/2,2.7)});
 
-/* warehouse at back + ground floor office */
-for(let x=-13;x<=-1;x+=4){for(const dx of[-1.7,1.7])for(const dz of[-.6,.6])B(ORG,.12,4.4,.12,x+dx,2.2,-18.4+dz,MET);for(const y of[1.5,3,4.4]){B(BLUE,3.5,.1,1.3,x,y,-18.4,MET)}
- for(let j=0;j<6;j++)B(j%2?0xb98a52:0xa87b46,.9,.75,.9,x-1+(j%3),(j<3?.4:1.95),-18.4);solid(x,-18.4,3.6,1.4,-1,4.6)}
-sign('WAREHOUSE',5,.8,-7,5.4,-19.62);
+/* STOCK STORE ROOM (Adjacent to 1F Workshop & Manager Office, z ∈ [-19.8, -14.8]) */
+slab(CONC,22.4,5.4,-3.6,.016,-17.3,5.5,1.4,{color:0x64748b,roughness:.45});
+B(YEL,4.2,.022,.14,.2,.026,-14.85);
+/* Store Room Glass + Steel Front Partition at z = -14.8 with wide central archway x ∈ [-2.0, 2.4] */
+wallB(DARK,12.8,1.05,.24,-8.4,.525,-14.8,-1,4.35);
+B(0xbfe4ff,12.6,1.95,.05,-8.4,2.0,-14.8,GL);
+B(DARK,12.8,.25,.24,-8.4,3.1,-14.8);
+wallB(DARK,5.6,1.05,.24,5.2,.525,-14.8,-1,4.35);
+B(0xbfe4ff,5.4,1.95,.05,5.2,2.0,-14.8,GL);
+B(DARK,5.6,.25,.24,5.2,3.1,-14.8);
+B(ORG,4.6,.35,.28,.2,3.25,-14.8);
+sign('STORE ROOM • RESERVE STOCK',5.6,.68,.2,3.85,-14.66,0,'#0f172a','#fbbf24');
+sign('STORE RACKS • PICK & PLACE',5.4,.62,-6.8,3.6,-19.62,0,'#0f172a','#38bdf8');
+/* 4 Industrial Steel Store Stock Racks (16 real interactive box slots managed by PurzaEngine) */
+const storeRacks=[];
+for(let r=0;r<4;r++){
+ const rx=-12.6+r*3.8,rz=-18.65;
+ for(const dx of[-1.7,1.7])for(const dz of[-.55,.55])B(ORG,.11,3.2,.11,rx+dx,1.6,rz+dz,MET);
+ for(const sy of[.24,1.42,2.62])B(BLUE,3.5,.08,1.18,rx,sy,rz,MET);
+ solid(rx,rz,3.6,1.25,-1,4.4);
+ storeRacks.push({x:rx,z:rz,tiers:[.28,1.46],slotsX:[-.86,.86]});
+}
+/* Store Room Order Staging Bench beside Workshop */
+B(0x475569,2.1,.1,1.05,5.3,.92,-17.2,MET);
+for(const dx of[-.9,.9])B(BLK,.12,.9,.9,5.3+dx,.45,-17.2);
+solid(5.3,-17.2,2.2,1.15,-1,4.2);
+sign('PACKING & DISPATCH',2.4,.36,5.3,2.05,-17.95,0,'#0f172a','#34d399');
 
 /* 1F manager office, back right (beneath 2F slab at y=4.35) */
 wallB(LIGHT,.2,3.2,5,8,1.6,-17.4,-1,4.35);B(0xbfe4ff,4.4,2,.05,12.4,2,-15,GL);B(DARK,4.4,1,.2,12.4,.5,-15);solid(12.4,-15,4.4,.2,-1,4.35);B(DARK,6.9,.2,.25,11.45,3.2,-15);
@@ -441,7 +468,7 @@ let high=true,tick=0;
 function setQuality(q){high=q!=='low';sun.castShadow=high;for(const g of detail)for(const d of g.children)d.count=high?d.userData.full:d.userData.half;R.shadowMap.needsUpdate=true}
 function update(camera){if(tick++%15)return;const far=high?30:18;for(const g of detail)g.visible=Math.hypot(camera.position.x-g.userData.x,camera.position.z-g.userData.z)<far}
 const isBlocked=(x,z,r=.3,y=1)=>solids.some(s=>(s[4]===undefined||y>=s[4])&&(s[5]===undefined||y<=s[5])&&x>s[0]-r&&x<s[1]+r&&z>s[2]-r&&z<s[3]+r);
-return { solids, upperDecks, stairs, isBlocked, shelves, turntables, hemi, sun, plateRingMat, update, setQuality, makePart,
+return { solids, upperDecks, stairs, isBlocked, shelves, storeRacks, turntables, hemi, sun, plateRingMat, update, setQuality, makePart,
  spawn:{x:0,y:1.65,z:23,yaw:0},
  points:{
   entrance:[0,20],

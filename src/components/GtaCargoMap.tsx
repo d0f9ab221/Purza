@@ -6,6 +6,7 @@ interface GtaCargoMapProps {
   player: PlayerMapPose;
   pendingCount: number;
   readyCount: number;
+  landscape?: boolean;
   onPackAll: () => void;
   onDispatch: () => void;
 }
@@ -50,6 +51,7 @@ export const GtaCargoMap: React.FC<GtaCargoMapProps> = ({
   player,
   pendingCount,
   readyCount,
+  landscape = false,
   onPackAll,
   onDispatch,
 }) => {
@@ -544,6 +546,144 @@ export const GtaCargoMap: React.FC<GtaCargoMapProps> = ({
       ? 'ON ROUTE'
       : 'RETURNING';
 
+  const radarFrame = (
+    <div className="gta-map-frame">
+      <canvas
+        ref={canvasRef}
+        className="w-full h-full block cursor-grab active:cursor-grabbing"
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
+      />
+
+      {/* Top-left compass north chip */}
+      <div className="gta-north-indicator" aria-hidden="true">
+        N
+      </div>
+
+      {/* Camera & Zoom Controls */}
+      <div className="gta-map-controls">
+        <button
+          type="button"
+          className={`gta-ctrl-btn ${camMode === 'truck' ? 'active' : ''}`}
+          onClick={() => {
+            panOffsetRef.current = { x: 0, z: 0 };
+            setCamMode('truck');
+          }}
+        >
+          Truck
+        </button>
+        <button
+          type="button"
+          className={`gta-ctrl-btn ${camMode === 'city' ? 'active' : ''}`}
+          onClick={() => {
+            panOffsetRef.current = { x: 0, z: 0 };
+            setCamMode('city');
+          }}
+        >
+          City
+        </button>
+        <button
+          type="button"
+          className={`gta-ctrl-btn ${camMode === 'player' ? 'active' : ''}`}
+          onClick={() => {
+            panOffsetRef.current = { x: 0, z: 0 };
+            setCamMode('player');
+          }}
+        >
+          Me
+        </button>
+        <button
+          type="button"
+          className="gta-ctrl-btn px-2"
+          aria-label="Zoom In"
+          onClick={() => setZoomMult((z) => Math.min(2.6, +(z + 0.35).toFixed(2)))}
+        >
+          +
+        </button>
+        <button
+          type="button"
+          className="gta-ctrl-btn px-2"
+          aria-label="Zoom Out"
+          onClick={() => setZoomMult((z) => Math.max(0.65, +(z - 0.35).toFixed(2)))}
+        >
+          -
+        </button>
+      </div>
+    </div>
+  );
+
+  if (landscape) {
+    return (
+      <div className="flex gap-2 h-full min-h-0">
+        {radarFrame}
+        <div className="w-[162px] shrink-0 flex flex-col justify-between gap-1.5 min-h-0">
+          <div className="gta-telemetry-bar flex-1 flex flex-col justify-between">
+            <div>
+              <div className="flex items-center gap-1.5">
+                <span
+                  className={`inline-block w-2 h-2 rounded-full ${
+                    !truck.active
+                      ? 'bg-amber-400'
+                      : truck.phase === 'dispatch'
+                        ? 'bg-emerald-400 animate-pulse'
+                        : 'bg-sky-400 animate-pulse'
+                  }`}
+                />
+                <span className="text-[11px] font-extrabold tracking-wide text-slate-100 uppercase">
+                  {statusTag}
+                </span>
+              </div>
+              <div className="text-[10.5px] font-semibold text-sky-300 mt-1 leading-tight">
+                {truck.destinationName}
+              </div>
+            </div>
+            <div className="flex flex-col gap-1 mt-2 text-[10.5px] tabular-nums text-slate-300 font-semibold border-t border-slate-800 pt-1.5">
+              <div className="flex justify-between">
+                <span className="text-slate-400">Speed</span>
+                <strong className="text-white">{truck.speedKmh} km/h</strong>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-400">Cargo</span>
+                <strong className="text-amber-300">{truck.loadedBoxes}/8 Boxes</strong>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-400">{truck.active ? 'ETA' : 'Floor'}</span>
+                <strong className="text-emerald-300">
+                  {truck.active ? `${truck.etaSec}s` : player.floor}
+                </strong>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-1.5 shrink-0">
+            <button
+              type="button"
+              disabled={pendingCount === 0}
+              onClick={onPackAll}
+              className="phone-action-btn bg-slate-800 text-sky-300 border border-slate-700 disabled:opacity-40"
+              style={{ minHeight: 33 }}
+            >
+              Load Boxes ({pendingCount})
+            </button>
+            <button
+              type="button"
+              disabled={truck.active || (readyCount === 0 && pendingCount === 0)}
+              onClick={onDispatch}
+              className="phone-action-btn bg-emerald-500 text-slate-950 font-extrabold disabled:opacity-45"
+              style={{ minHeight: 35 }}
+            >
+              {truck.active
+                ? `${truck.deliveredStops}/${truck.totalStops} Stops`
+                : `Dispatch (${Math.min(8, readyCount || pendingCount)})`}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col gap-1.5 h-full min-h-0">
       {/* GTA V Telemetry Strip */}
@@ -582,72 +722,7 @@ export const GtaCargoMap: React.FC<GtaCargoMapProps> = ({
         </div>
       </div>
 
-      {/* GTA V Radar Canvas Viewport */}
-      <div className="gta-map-frame">
-        <canvas
-          ref={canvasRef}
-          className="w-full h-full block cursor-grab active:cursor-grabbing"
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUp}
-          onPointerCancel={handlePointerUp}
-        />
-
-        {/* Top-left compass north chip */}
-        <div className="gta-north-indicator" aria-hidden="true">
-          N
-        </div>
-
-        {/* Camera & Zoom Controls */}
-        <div className="gta-map-controls">
-          <button
-            type="button"
-            className={`gta-ctrl-btn ${camMode === 'truck' ? 'active' : ''}`}
-            onClick={() => {
-              panOffsetRef.current = { x: 0, z: 0 };
-              setCamMode('truck');
-            }}
-          >
-            Truck
-          </button>
-          <button
-            type="button"
-            className={`gta-ctrl-btn ${camMode === 'city' ? 'active' : ''}`}
-            onClick={() => {
-              panOffsetRef.current = { x: 0, z: 0 };
-              setCamMode('city');
-            }}
-          >
-            City
-          </button>
-          <button
-            type="button"
-            className={`gta-ctrl-btn ${camMode === 'player' ? 'active' : ''}`}
-            onClick={() => {
-              panOffsetRef.current = { x: 0, z: 0 };
-              setCamMode('player');
-            }}
-          >
-            Me
-          </button>
-          <button
-            type="button"
-            className="gta-ctrl-btn px-2"
-            aria-label="Zoom In"
-            onClick={() => setZoomMult((z) => Math.min(2.6, +(z + 0.35).toFixed(2)))}
-          >
-            +
-          </button>
-          <button
-            type="button"
-            className="gta-ctrl-btn px-2"
-            aria-label="Zoom Out"
-            onClick={() => setZoomMult((z) => Math.max(0.65, +(z - 0.35).toFixed(2)))}
-          >
-            -
-          </button>
-        </div>
-      </div>
+      {radarFrame}
 
       {/* Bottom Cargo & Dispatch Command Bar */}
       <div className="grid grid-cols-2 gap-1.5 shrink-0">

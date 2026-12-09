@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { PARTS_BY_ID } from '../../data/catalog';
+import { getLabeledBoxStickerTexture } from '../../data/partIcons';
 import type { PurzaWorldInstance } from '../world/purzaWorld.js';
-import { makeCanvasTex, type SharedMaterials } from './materials';
+import { type SharedMaterials } from './materials';
 
 const PURZA_PART_MAP: Record<string, string> = {
   tyre: 'tyre',
@@ -239,31 +240,22 @@ export function createCarryBoxModel(
   maxAniso = 4
 ): THREE.Group {
   const part = PARTS_BY_ID[partId];
+  const partName = part ? part.name : 'Auto Part';
   const g = new THREE.Group();
   const box = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.26, 0.32), mats.cardboard);
   box.castShadow = true;
   g.add(box);
-  const lblTex = makeCanvasTex(
-    256,
-    64,
-    (ctx, w, h) => {
-      ctx.fillStyle = '#fef3c7';
-      ctx.fillRect(0, 0, w, h);
-      ctx.strokeStyle = '#b45309';
-      ctx.lineWidth = 4;
-      ctx.strokeRect(2, 2, w - 4, h - 4);
-      ctx.fillStyle = '#0f172a';
-      ctx.font = '800 21px system-ui, sans-serif';
-      ctx.fillText(`${qty}x ${part ? part.name : 'Part'}`, 12, 40);
-    },
-    maxAniso
-  );
-  const lbl = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.3, 0.08),
-    new THREE.MeshBasicMaterial({ map: lblTex })
-  );
-  lbl.position.set(0, 0.132, 0);
-  lbl.rotation.x = -Math.PI / 2;
-  g.add(lbl);
+
+  const lblTex = getLabeledBoxStickerTexture(partId, partName, qty, maxAniso);
+  const lblMat = new THREE.MeshBasicMaterial({ map: lblTex });
+
+  const topLbl = new THREE.Mesh(new THREE.PlaneGeometry(0.32, 0.16), lblMat);
+  topLbl.position.set(0, 0.132, 0);
+  topLbl.rotation.x = -Math.PI / 2;
+  g.add(topLbl);
+
+  const frontLbl = new THREE.Mesh(new THREE.PlaneGeometry(0.31, 0.155), lblMat);
+  frontLbl.position.set(0, 0.01, 0.162);
+  g.add(frontLbl);
   return g;
 }

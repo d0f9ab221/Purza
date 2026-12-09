@@ -4,18 +4,41 @@ import type { GameState, MarketingOrder } from '../types/game';
 export const SAVE_KEY = 'purzabazaar_save_v2';
 export const NOTE_SAVE_KEY = 'purzabazaar_notes_v1';
 export const ASSET_PACK_KEY = 'purzabazaar_asset_pack_v1';
+export const TUTORIAL_DONE_KEY = 'purzabazaar_tutorial_done_v1';
 
 const DB_NAME = 'purzabazaar_glb_db';
 const DB_STORE = 'models';
 
 export const DEFAULT_NOTE_TEXT =
-  'Purza Point Daily Notes:\n- Subah low stock check karein\n- Counter 3 PC se wholesale boxes order karein\n- Online marketing orders Delivery Truck par load karke dispatch karein\n- Auto Cashier & Worker status verify karein';
+  'Purza Point Daily Notes:\n- Store Room racks mein reserve boxes check karein\n- Mobile par naya order Accept karke 1-1 box TAM 80 Truck par load karein\n- Auto Worker boxes ko racks aur truck par set karne mein madad karta hai\n- GTA Map par live delivery truck track karein';
+
+export function hasCompletedTutorial(): boolean {
+  try {
+    return localStorage.getItem(TUTORIAL_DONE_KEY) === 'done_v1';
+  } catch {
+    return false;
+  }
+}
+
+export function markTutorialCompleted(): void {
+  try {
+    localStorage.setItem(TUTORIAL_DONE_KEY, 'done_v1');
+  } catch {}
+}
+
+export function resetTutorialCompleted(): void {
+  try {
+    localStorage.removeItem(TUTORIAL_DONE_KEY);
+  } catch {}
+}
 
 export function createDefaultState(): GameState {
   const stock: Record<string, number> = {};
+  const storeStock: Record<string, number> = {};
   const prices: Record<string, number> = {};
   PARTS_CATALOG.forEach((p) => {
     stock[p.id] = p.id === 'engine' || p.id === 'car_door' ? 2 : 3;
+    storeStock[p.id] = 2; // 2 reserve boxes per part inside the Store Room
     prices[p.id] = p.sell;
   });
   return {
@@ -39,6 +62,7 @@ export function createDefaultState(): GameState {
     extraCustomerSlots: [],
     charClipMap: {},
     stock,
+    storeStock,
     prices,
   };
 }
@@ -63,6 +87,7 @@ export function loadSavedGameState(): GameState {
       charClipMap:
         parsed.charClipMap && typeof parsed.charClipMap === 'object' ? parsed.charClipMap : {},
       stock: { ...def.stock, ...(parsed.stock || {}) },
+      storeStock: { ...def.storeStock, ...(parsed.storeStock || {}) },
       prices: { ...def.prices, ...(parsed.prices || {}) },
     };
   } catch {

@@ -20,14 +20,18 @@ import {
   fmtPKR,
   type CCTVSpec,
 } from '../../data/catalog';
+import { getLabeledBoxStickerTexture } from '../../data/partIcons';
 import {
   clearSavedGameState,
   createDefaultState,
   deleteGLBFromIDB,
+  hasCompletedTutorial,
   loadAllGLBRecordsFromIDB,
   loadNotesText,
   loadSavedGameState,
+  markTutorialCompleted,
   persistGameState,
+  resetTutorialCompleted,
   saveGLBToIDB,
   saveNotesText,
   syncOrdersToServer,
@@ -46,6 +50,7 @@ import type {
   MarketingOrder,
   PlayerMapPose,
   QualityPreset,
+  TruckCargoItem,
   TruckTelemetry,
   WholesaleOrder,
 } from '../../types/game';
@@ -105,6 +110,15 @@ interface ShelfSlotRuntime {
   standPos: THREE.Vector3;
   lookAtPos: THREE.Vector3;
   itemsGroup: THREE.Group;
+  tag: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D; tex: THREE.CanvasTexture };
+  hlMesh: THREE.Mesh;
+}
+
+interface StoreRackSlotRuntime {
+  partId: string;
+  worldPos: THREE.Vector3;
+  standPos: THREE.Vector3;
+  boxesGroup: THREE.Group;
   tag: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D; tex: THREE.CanvasTexture };
   hlMesh: THREE.Mesh;
 }
@@ -313,13 +327,18 @@ export class PurzaEngine {
   private fps = 0;
 
   private shelfSlots: Record<string, ShelfSlotRuntime> = {};
-  private heldBox: { partId: string; qty: number } | null = null;
+  private storeRackSlots: Record<string, StoreRackSlotRuntime> = {};
+  private heldBox: { partId: string; qty: number; source?: 'store' | 'rack' | 'drop' } | null = null;
   private fpsHandRig: FPSHandRig;
   private worldBoxes: WorldBox[] = [];
 
   private pcCart: CartItem[] = [];
   private wholesaleOrders: WholesaleOrder[] = [];
   private marketingOrders: MarketingOrder[] = [];
+  private latestOrderNotification: MarketingOrder | null = null;
+  private incomingOrderTimer = 2.4;
+  private tutorialDone = hasCompletedTutorial();
+  private tutorialStep = 0;
 
   // Delivery Truck state (TAM 80 Flatbed + real spinning wheels + visible cargo boxes + city route)
   private deliveryTruckGroup: THREE.Group;
@@ -328,6 +347,8 @@ export class PurzaEngine {
   private truckWheels: Array<{ pivot: THREE.Group; radius: number }> = [];
   private truckCargoGroup: THREE.Group | null = null;
   private truckCargoCrates: THREE.Group[] = [];
+  private truckCargoStickerMats: THREE.MeshBasicMaterial[] = [];
+  private truckLoadedBoxes: TruckCargoItem[] = [];
   private truckRoutePoints: Array<{
     x: number;
     z: number;
@@ -455,11 +476,23 @@ export class PurzaEngine {
   private workerGroup: THREE.Group;
   private workerRig: CharacterInstance | null = null;
   private workerState: {
-    state: 'idle' | 'to_box' | 'pickup_box' | 'to_shelf' | 'place_shelf' | 'to_rest';
+    state:
+      | 'idle'
+      | 'to_box'
+      | 'pickup_box'
+      | 'to_shelf'
+      | 'place_shelf'
+      | 'to_store_rack'
+      | 'pickup_store_rack'
+      | 'to_truck'
+      | 'place_truck'
+      | 'to_rest';
     path: THREE.Vector3[];
     timer: number;
     actionTimer: number;
     targetBox: WorldBox | null;
+    targetStorePartId: string | null;
+    targetDeliverMode: 'shelf' | 'truck';
     carriedBox: { partId: string; qty: number } | null;
   } = {
     state: 'idle',
@@ -467,6 +500,8 @@ export class PurzaEngine {
     timer: 0,
     actionTimer: 0,
     targetBox: null,
+    targetStorePartId: null,
+    targetDeliverMode: 'shelf',
     carriedBox: null,
   };
 
@@ -638,14 +673,15 @@ export class PurzaEngine {
 
     this.raycaster.far = 4.2;
 
-    // 1. Shelves
+    // 1. Display Shelves + Interactive Stock Store Room Racks
     this.setupShelves();
+    this.setupStoreRoomRacks();
 
     // 2. Realistic First-Person Player Hand(s) + Held Box + 3D Handheld Smartphone
     this.fpsHandRig = new FPSHandRig(this.mats.cardboard);
     this.camera.add(this.fpsHandRig.root);
 
-    // 3. Delivery Truck (TAM 80 Flatbed) + Loading Dock
+    // 3. Delivery Truck (TAM 80 Flatbed) + Loading Dock (Uses ONLY tam80FlatbedModel_ef1eb0d0.js — zero blocky fallback!)
     const [dx, dz] = this.purzaWorld.points.delivery;
     this.delivBayX = dx;
     this.delivBayZ = dz;
@@ -657,12 +693,12 @@ export class PurzaEngine {
     void this.loadDefaultDeliveryTruckModel();
 
     const truckDockHitbox = this.addBox(
-      2.6,
-      2.2,
-      6.4,
+      3.1,
+      2.4,
+      6.5,
       new THREE.MeshBasicMaterial({ visible: false }),
       0,
-      1.1,
+      1.2,
       0
     );
     truckDockHitbox.parent?.remove(truckDockHitbox);
@@ -673,12 +709,37 @@ export class PurzaEngine {
           const wp = this.truckRoutePoints[this.truckAnim.waypointIdx];
           return `TAM 80 Flatbed (${wp ? wp.label : 'En Route'})`;
         }
-        const readyCnt = this.marketingOrders.filter((o) => o.status === 'Ready to Load').length;
-        return readyCnt > 0
-          ? `TAM 80 Flatbed • ${Math.min(8, readyCnt)}/8 Boxes Loaded [Dispatch Truck]`
-          : 'TAM 80 Flatbed • Pack Orders to Load';
+        if (this.heldBox) {
+          const partName = PARTS_BY_ID[this.heldBox.partId]?.name || this.heldBox.partId;
+          return `TAM 80 Par Load Karein (${partName} • ${this.heldBox.qty} PCS) [${this.truckLoadedBoxes.length}/8]`;
+        }
+        if (this.truckLoadedBoxes.length > 0) {
+          return `TAM 80 Flatbed • ${this.truckLoadedBoxes.length}/8 Boxes Loaded [Dispatch Truck]`;
+        }
+        const acceptedCount = this.marketingOrders.filter((o) => o.status === 'Accepted').length;
+        return acceptedCount > 0
+          ? 'TAM 80 Flatbed • Store Room se boxes 1-1 load karein'
+          : 'TAM 80 Flatbed • Mobile par Order Accept karein';
       },
       onUse: () => {
+        if (this.truckAnim.active) {
+          this.cb.onToast('TAM 80 Truck abhi delivery route par hai — Phone GTA Map check karein!');
+          return;
+        }
+        if (this.heldBox) {
+          if (this.truckLoadedBoxes.length >= 8) {
+            this.cb.onToast('TAM 80 Truck flatbed full (8/8 boxes) — pehle Dispatch karein!');
+            SFX.error();
+            return;
+          }
+          const loaded = this.loadBoxOntoTruck(this.heldBox.partId, this.heldBox.qty, false);
+          if (loaded) {
+            this.heldBox = null;
+            this.syncCarryVisuals();
+            this.emitSnapshot();
+          }
+          return;
+        }
         this.dispatchDeliveryTruck();
       },
     } satisfies InteractableEntry;
@@ -692,8 +753,11 @@ export class PurzaEngine {
     void this.loadRoadTrafficCars();
     this.setupCheapRoadWalkers();
 
-    // 4. Seed 32 Online Marketing Orders (completely separated from wholesaleOrders!)
-    this.seedMarketingOrders();
+    // 4. Online Orders arrive 1-by-1 live (start clean; first order notification arrives smoothly)
+    this.marketingOrders = [];
+    this.tutorialDone = hasCompletedTutorial();
+    this.tutorialStep = this.tutorialDone ? 4 : 0;
+    syncOrdersToServer(this.marketingOrders);
 
     // 5. Cashier & Worker NPCs (Counters relocated along West Wall, facing East +X)
     const [cx, cz] = this.purzaWorld.points.counters[2];
@@ -1092,16 +1156,20 @@ export class PurzaEngine {
           const qty = this.gameState.stock[part.id] || 0;
           const pr = this.gameState.prices[part.id];
           if (this.heldBox && this.heldBox.partId === part.id) {
-            return `Shelf Par Rakhein (${part.name} +${this.heldBox.qty})`;
+            return `Rack Par Set Karein (${part.name} +${this.heldBox.qty} PCS)`;
           }
-          return `${part.name} • Rs.${pr} (Stock: ${qty})`;
+          if (!this.heldBox && qty > 0) {
+            const pickQty = Math.min(part.boxQty, qty);
+            return `Rack Se Pick Karein (${part.name} • ${pickQty} PCS) | Stock: ${qty}`;
+          }
+          return `${part.name} • Rs.${pr} (Empty Rack)`;
         },
         onUse: () => {
           if (this.heldBox) {
             if (this.heldBox.partId === part.id) {
               this.gameState.stock[part.id] =
                 (this.gameState.stock[part.id] || 0) + this.heldBox.qty;
-              this.cb.onToast(`${part.name} shelf par stock ho gaya (+${this.heldBox.qty})!`);
+              this.cb.onToast(`${part.name} rack par set ho gaya (+${this.heldBox.qty} PCS)!`);
               this.heldBox = null;
               this.syncCarryVisuals();
               this.refreshShelfSlot(part.id);
@@ -1110,22 +1178,221 @@ export class PurzaEngine {
               this.emitSnapshot();
             } else {
               this.cb.onToast(
-                `Yeh box ${PARTS_BY_ID[this.heldBox.partId]?.name || 'part'} ka hai — green glowing shelf par rakhein!`
+                `Yeh box ${PARTS_BY_ID[this.heldBox.partId]?.name || 'part'} ka hai — matching rack ya TAM 80 Truck par rakhein!`
               );
               SFX.error();
             }
           } else {
-            this.cb.onToast(
-              `${part.name}: Stock ${this.gameState.stock[part.id] || 0}, Price ${fmtPKR(
-                this.gameState.prices[part.id] || part.sell
-              )}`
-            );
+            const curQty = this.gameState.stock[part.id] || 0;
+            if (curQty > 0) {
+              const pickQty = Math.min(part.boxQty, curQty);
+              this.gameState.stock[part.id] = curQty - pickQty;
+              this.heldBox = { partId: part.id, qty: pickQty, source: 'rack' };
+              if (!this.tutorialDone && this.tutorialStep === 1) {
+                this.tutorialStep = 2;
+              }
+              this.syncCarryVisuals();
+              this.refreshShelfSlot(part.id);
+              this.save();
+              SFX.pickup();
+              this.cb.onToast(
+                `Rack se ${part.name} (${pickQty} PCS) pick kiya — Store ya TAM 80 Truck par load karein!`
+              );
+              this.emitSnapshot();
+            } else {
+              this.cb.onToast(
+                `${part.name} rack khali hai! Back Store Room se box la kar set karein.`
+              );
+              SFX.error();
+            }
           }
         },
       } satisfies InteractableEntry;
       this.interactables.push(hit);
       this.refreshShelfSlot(part.id);
     });
+  }
+
+  private setupStoreRoomRacks(): void {
+    const racks = this.purzaWorld.storeRacks || [];
+    if (racks.length === 0) return;
+
+    PARTS_CATALOG.forEach((part, idx) => {
+      const rackIdx = Math.floor(idx / 4) % racks.length;
+      const inRackIdx = idx % 4;
+      const tier = Math.floor(inRackIdx / 2); // 0 bottom, 1 middle
+      const col = inRackIdx % 2; // 0 left, 1 right
+      const rack = racks[rackIdx];
+
+      const worldX = rack.x + rack.slotsX[col];
+      const worldY = rack.tiers[tier];
+      const worldZ = rack.z + 0.08;
+
+      const slotGroup = new THREE.Group();
+      slotGroup.position.set(worldX, worldY, worldZ);
+      this.scene.add(slotGroup);
+
+      const boxesGroup = new THREE.Group();
+      slotGroup.add(boxesGroup);
+
+      const canvas = document.createElement('canvas');
+      canvas.width = 256;
+      canvas.height = 64;
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const tag = { canvas, ctx: canvas.getContext('2d')!, tex };
+
+      const tagMesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.95, 0.22),
+        new THREE.MeshBasicMaterial({ map: tag.tex })
+      );
+      tagMesh.position.set(0, -0.02, 0.56);
+      slotGroup.add(tagMesh);
+
+      const hlMesh = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.96, 0.98), this.mats.highlightGlow);
+      hlMesh.position.set(0, 0.48, 0.05);
+      hlMesh.visible = false;
+      slotGroup.add(hlMesh);
+
+      const hit = new THREE.Mesh(
+        new THREE.BoxGeometry(1.38, 1.04, 1.15),
+        new THREE.MeshBasicMaterial({ visible: false })
+      );
+      hit.position.set(0, 0.48, 0.14);
+      slotGroup.add(hit);
+
+      this.storeRackSlots[part.id] = {
+        partId: part.id,
+        worldPos: new THREE.Vector3(worldX, worldY, worldZ),
+        standPos: new THREE.Vector3(worldX, 0, rack.z + 1.55),
+        boxesGroup,
+        tag,
+        hlMesh,
+      };
+
+      hit.userData.interact = {
+        getLabel: () => {
+          const boxes = this.gameState.storeStock?.[part.id] || 0;
+          if (this.heldBox && this.heldBox.partId === part.id) {
+            return `Store Rack Par Set Karein (${part.name} • ${this.heldBox.qty} PCS)`;
+          }
+          if (!this.heldBox && boxes > 0) {
+            return `Store Box Uthayein (${part.name} • ${part.boxQty} PCS) [${boxes} Boxes]`;
+          }
+          return `Store Rack: ${part.name} (0 Boxes • PC/Phone se Order Karein)`;
+        },
+        onUse: () => {
+          if (this.heldBox) {
+            if (this.heldBox.partId === part.id) {
+              if (!this.gameState.storeStock) this.gameState.storeStock = {};
+              this.gameState.storeStock[part.id] = (this.gameState.storeStock[part.id] || 0) + 1;
+              this.heldBox = null;
+              this.syncCarryVisuals();
+              this.refreshStoreRackSlot(part.id);
+              this.save();
+              SFX.place();
+              this.cb.onToast(`${part.name} box Store Room rack par set ho gaya!`);
+              this.emitSnapshot();
+            } else {
+              this.cb.onToast(
+                `Yeh ${PARTS_BY_ID[this.heldBox.partId]?.name || 'part'} box hai — iske matching green rack par rakhein!`
+              );
+              SFX.error();
+            }
+            return;
+          }
+
+          const boxes = this.gameState.storeStock?.[part.id] || 0;
+          if (boxes <= 0) {
+            this.cb.onToast(`${part.name} Store Room mein khatam hai — Phone Store se order karein!`);
+            SFX.error();
+            return;
+          }
+          this.gameState.storeStock[part.id] = boxes - 1;
+          this.heldBox = { partId: part.id, qty: part.boxQty, source: 'store' };
+          if (!this.tutorialDone && this.tutorialStep === 1) {
+            this.tutorialStep = 2;
+          }
+          this.syncCarryVisuals();
+          this.refreshStoreRackSlot(part.id);
+          this.save();
+          SFX.pickup();
+          this.cb.onToast(
+            `Store se ${part.name} (${part.boxQty} PCS) box uthaya — TAM 80 Truck ya Shop Rack par rakhein!`
+          );
+          this.emitSnapshot();
+        },
+      } satisfies InteractableEntry;
+      this.interactables.push(hit);
+      this.refreshStoreRackSlot(part.id);
+    });
+  }
+
+  private updateStoreSlotTag(partId: string): void {
+    const slot = this.storeRackSlots[partId];
+    if (!slot) return;
+    const part = PARTS_BY_ID[partId];
+    const boxes = this.gameState.storeStock?.[partId] || 0;
+    const { ctx, canvas, tex } = slot.tag;
+    ctx.fillStyle = boxes > 0 ? '#0f172a' : '#7f1d1d';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.strokeStyle = boxes > 0 ? '#38bdf8' : '#fca5a5';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(2, 2, canvas.width - 4, canvas.height - 4);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 19px system-ui, sans-serif';
+    ctx.fillText(part.name, 10, 24);
+    ctx.fillStyle = boxes > 0 ? '#fbbf24' : '#fecaca';
+    ctx.font = '700 17px system-ui, sans-serif';
+    ctx.fillText(`${boxes} BOXES  •  ${part.boxQty} PCS/BOX`, 10, 50);
+    tex.needsUpdate = true;
+  }
+
+  private refreshStoreRackSlot(partId: string): void {
+    const slot = this.storeRackSlots[partId];
+    if (!slot) return;
+    const part = PARTS_BY_ID[partId];
+    if (!part) return;
+    while (slot.boxesGroup.children.length > 0) {
+      slot.boxesGroup.remove(slot.boxesGroup.children[0]);
+    }
+
+    const boxes = Math.min(3, Math.max(0, this.gameState.storeStock?.[partId] || 0));
+    const stickerTex = getLabeledBoxStickerTexture(part.id, part.name, part.boxQty, this.maxAniso);
+    const stickerMat = new THREE.MeshBasicMaterial({ map: stickerTex });
+    const strapMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.45 });
+
+    // Arrange boxes neatly side-by-side then stacked up to 3 visible boxes per Store Rack slot
+    const offsets: Array<[number, number, number]> = [
+      [-0.36, 0.21, 0.08],
+      [0.36, 0.21, 0.08],
+      [0.0, 0.63, 0.06],
+    ];
+    for (let i = 0; i < boxes; i++) {
+      const [ox, oy, oz] = offsets[i];
+      const bg = new THREE.Group();
+      bg.position.set(ox, oy, oz);
+
+      const boxMesh = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.4, 0.56), this.mats.cardboard);
+      boxMesh.castShadow = true;
+      boxMesh.receiveShadow = true;
+      bg.add(boxMesh);
+
+      const strap = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.412, 0.575), strapMat);
+      bg.add(strap);
+
+      const frontLbl = new THREE.Mesh(new THREE.PlaneGeometry(0.56, 0.28), stickerMat);
+      frontLbl.position.set(0, 0, 0.283);
+      bg.add(frontLbl);
+
+      const topLbl = new THREE.Mesh(new THREE.PlaneGeometry(0.54, 0.27), stickerMat);
+      topLbl.position.set(0, 0.203, 0);
+      topLbl.rotation.x = -Math.PI / 2;
+      bg.add(topLbl);
+
+      slot.boxesGroup.add(bg);
+    }
+    this.updateStoreSlotTag(partId);
   }
 
   private updateSlotTag(partId: string): void {
@@ -1171,6 +1438,13 @@ export class PurzaEngine {
     Object.values(this.shelfSlots).forEach((s) => {
       s.hlMesh.visible = Boolean(this.heldBox && this.heldBox.partId === s.partId);
     });
+    Object.values(this.storeRackSlots).forEach((sr) => {
+      sr.hlMesh.visible = Boolean(this.heldBox && this.heldBox.partId === sr.partId);
+    });
+    if (this.heldBox) {
+      const partName = PARTS_BY_ID[this.heldBox.partId]?.name || this.heldBox.partId;
+      this.fpsHandRig.updateHeldBoxLabel(this.heldBox.partId, partName, this.heldBox.qty);
+    }
   }
 
   private spawnDroppedBox(partId: string, qty: number, x: number, z: number): void {
@@ -1178,34 +1452,22 @@ export class PurzaEngine {
     if (!part) return;
     const g = new THREE.Group();
     g.position.set(x, 0.03, z);
-    const boxMesh = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.32, 0.44), this.mats.cardboard);
-    boxMesh.position.y = 0.16;
+    const boxMesh = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.34, 0.46), this.mats.cardboard);
+    boxMesh.position.y = 0.17;
     boxMesh.castShadow = true;
     boxMesh.receiveShadow = true;
     g.add(boxMesh);
 
-    const lblTex = makeCanvasTex(
-      256,
-      64,
-      (ctx, w, h) => {
-        ctx.fillStyle = '#fef3c7';
-        ctx.fillRect(0, 0, w, h);
-        ctx.strokeStyle = '#b45309';
-        ctx.lineWidth = 4;
-        ctx.strokeRect(2, 2, w - 4, h - 4);
-        ctx.fillStyle = '#0f172a';
-        ctx.font = '800 22px system-ui, sans-serif';
-        ctx.fillText(`${qty}x ${part.name}`, 12, 40);
-      },
-      this.maxAniso
-    );
-    const lbl = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.38, 0.1),
-      new THREE.MeshBasicMaterial({ map: lblTex })
-    );
-    lbl.position.set(0, 0.325, 0);
-    lbl.rotation.x = -Math.PI / 2;
-    g.add(lbl);
+    const lblTex = getLabeledBoxStickerTexture(part.id, part.name, qty, this.maxAniso);
+    const lblMat = new THREE.MeshBasicMaterial({ map: lblTex });
+    const topLbl = new THREE.Mesh(new THREE.PlaneGeometry(0.4, 0.2), lblMat);
+    topLbl.position.set(0, 0.344, 0);
+    topLbl.rotation.x = -Math.PI / 2;
+    g.add(topLbl);
+
+    const frontLbl = new THREE.Mesh(new THREE.PlaneGeometry(0.38, 0.19), lblMat);
+    frontLbl.position.set(0, 0.17, 0.233);
+    g.add(frontLbl);
 
     this.scene.add(g);
     this.requestShadowUpdate();
@@ -1213,14 +1475,14 @@ export class PurzaEngine {
     this.worldBoxes.push(rec);
 
     boxMesh.userData.interact = {
-      getLabel: () => `Box Uthayein (${qty}x ${part.name})`,
+      getLabel: () => `Box Uthayein (${part.name} • ${qty} PCS)`,
       onUse: () => {
         if (this.heldBox) {
-          this.cb.onToast('Pehle haath wala box shelf par rakhein!');
+          this.cb.onToast('Pehle haath wala box rack ya truck par rakhein!');
           SFX.error();
           return;
         }
-        this.heldBox = { partId, qty };
+        this.heldBox = { partId, qty, source: 'drop' };
         this.scene.remove(g);
         this.requestShadowUpdate();
         const idx = this.worldBoxes.indexOf(rec);
@@ -1229,7 +1491,7 @@ export class PurzaEngine {
         if (iIdx >= 0) this.interactables.splice(iIdx, 1);
         this.syncCarryVisuals();
         SFX.pickup();
-        this.cb.onToast(`${part.name} box utha liya — glowing shelf par rakhein!`);
+        this.cb.onToast(`${part.name} (${qty} PCS) utha liya — Shelf, Store ya TAM 80 Truck par rakhein!`);
         this.emitSnapshot();
       },
     } satisfies InteractableEntry;
@@ -1237,29 +1499,112 @@ export class PurzaEngine {
   }
 
   // =========================================================
-  // 3D DELIVERY TRUCK + 32 ONLINE MARKETING + WHOLESALE POs
+  // 3D DELIVERY TRUCK (ONLY TAM 80 MODEL) + LIVE ORDERS + CARGO
   // =========================================================
-  private seedMarketingOrders(): void {
-    this.marketingOrders = ONLINE_CUSTOMERS.map((cust, idx) => {
-      const p1 = PARTS_CATALOG[idx % PARTS_CATALOG.length];
-      const p2 = PARTS_CATALOG[(idx + 5) % PARTS_CATALOG.length];
-      const qty1 = 1 + (idx % 3);
-      const qty2 = 1 + ((idx + 1) % 2);
-      const items = [
-        { partId: p1.id, qty: qty1, price: (this.gameState.prices[p1.id] || p1.sell) * qty1 },
-        { partId: p2.id, qty: qty2, price: (this.gameState.prices[p2.id] || p2.sell) * qty2 },
-      ];
-      const total = items.reduce((s, it) => s + it.price, 0);
-      return {
-        id: `MKT-${3020 + idx}`,
-        customer: cust,
-        items,
-        total,
-        status: idx < 8 ? 'Ready to Load' : 'Pending Online Order',
-        eta: 15 + idx * 4,
-      };
-    });
-    syncOrdersToServer(this.marketingOrders);
+  private decorateIconicTam80Truck(truckRoot: THREE.Group): void {
+    const tb = new THREE.Box3().setFromObject(truckRoot);
+    if (tb.isEmpty()) return;
+    const minX = tb.min.x;
+    const maxX = tb.max.x;
+    const maxY = tb.max.y;
+    const minZ = tb.min.z;
+    const maxZ = tb.max.z;
+    const cx = (minX + maxX) * 0.5;
+    const width = maxX - minX;
+
+    // 1. Iconic Roof Amber Beacon Lightbar
+    const barBase = new THREE.Mesh(
+      new THREE.BoxGeometry(0.86, 0.06, 0.22),
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.35, metalness: 0.7 })
+    );
+    barBase.position.set(cx, maxY + 0.03, maxZ - 1.32);
+    truckRoot.add(barBase);
+
+    const amberBeacon = new THREE.Mesh(
+      new THREE.BoxGeometry(0.74, 0.08, 0.16),
+      new THREE.MeshStandardMaterial({
+        color: 0xf59e0b,
+        emissive: 0xf59e0b,
+        emissiveIntensity: 1.5,
+        roughness: 0.2,
+      })
+    );
+    amberBeacon.position.set(cx, maxY + 0.08, maxZ - 1.32);
+    truckRoot.add(amberBeacon);
+
+    // 2. Crisp "PURZA EXPRESS • TAM 80" Enamel Door Signage (Left & Right Cab Doors)
+    const doorSignTex = makeCanvasTex(
+      384,
+      128,
+      (ctx, w, h) => {
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(0, 0, w, h);
+        ctx.fillStyle = '#f59e0b';
+        ctx.fillRect(0, 0, w, 14);
+        ctx.fillRect(0, h - 14, w, 14);
+        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'center';
+        ctx.font = '900 34px system-ui, sans-serif';
+        ctx.fillText('PURZA EXPRESS', w / 2, 56);
+        ctx.fillStyle = '#fbbf24';
+        ctx.font = '800 22px system-ui, sans-serif';
+        ctx.fillText('TAM-80 CARGO FLEET', w / 2, 94);
+      },
+      this.maxAniso
+    );
+    const doorSignMat = new THREE.MeshBasicMaterial({ map: doorSignTex });
+    for (const side of [-1, 1]) {
+      const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.92, 0.3), doorSignMat);
+      plate.position.set(side * (width * 0.495), maxY * 0.46, maxZ - 1.25);
+      plate.rotation.y = side > 0 ? Math.PI / 2 : -Math.PI / 2;
+      truckRoot.add(plate);
+    }
+
+    // 3. Front & Rear Pakistani Commercial License Plates ("PK • TAM-80")
+    const plateTex = makeCanvasTex(
+      256,
+      80,
+      (ctx, w, h) => {
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillRect(0, 0, w, h);
+        ctx.fillStyle = '#047857';
+        ctx.fillRect(0, 0, 44, h);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '900 20px system-ui, sans-serif';
+        ctx.fillText('PK', 9, 47);
+        ctx.fillStyle = '#0f172a';
+        ctx.font = '900 32px monospace';
+        ctx.fillText('TAM-80', 62, 50);
+      },
+      this.maxAniso
+    );
+    const plateMat = new THREE.MeshBasicMaterial({ map: plateTex });
+    const frontPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.14), plateMat);
+    frontPlate.position.set(cx, 0.56, maxZ + 0.02);
+    truckRoot.add(frontPlate);
+
+    const rearPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.14), plateMat);
+    rearPlate.position.set(cx, 0.54, minZ - 0.02);
+    rearPlate.rotation.y = Math.PI;
+    truckRoot.add(rearPlate);
+
+    // 4. Glowing LED Headlights & Red Taillights + Side Amber Marker Strips
+    const headMat = new THREE.MeshBasicMaterial({ color: 0xfef9c3 });
+    const tailMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+    const sideMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
+    for (const sx of [-1, 1]) {
+      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.13, 0.05), headMat);
+      hl.position.set(cx + sx * (width * 0.36), 0.78, maxZ - 0.02);
+      truckRoot.add(hl);
+
+      const tl = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.12, 0.05), tailMat);
+      tl.position.set(cx + sx * (width * 0.38), 0.72, minZ + 0.01);
+      truckRoot.add(tl);
+
+      const sm = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.07, 0.24), sideMat);
+      sm.position.set(cx + sx * (width * 0.49), 0.88, -1.6);
+      truckRoot.add(sm);
+    }
   }
 
   private async loadDefaultDeliveryTruckModel(): Promise<void> {
@@ -1350,8 +1695,8 @@ export class PurzaEngine {
               /TireRubber|BlackRubber/i.test(std.name)
                 ? 0.16
                 : /BluePaint|GenericMetal/i.test(std.name)
-                  ? 1.05
-                  : 0.45;
+                  ? 1.15
+                  : 0.48;
           }
           if (/TireRubber/i.test(std.name)) {
             std.color.setHex(0x16181c);
@@ -1361,6 +1706,7 @@ export class PurzaEngine {
         }
       });
 
+      this.decorateIconicTam80Truck(truckRoot);
       this.defaultTruckTemplate = truckRoot;
       if (!this.customCharGLBs.has('delivery_truck')) {
         this.refreshDeliveryTruckInWorld();
@@ -1375,6 +1721,7 @@ export class PurzaEngine {
     const rack = new THREE.Group();
     rack.name = 'tam80_cargo_rack';
     this.truckCargoCrates = [];
+    this.truckCargoStickerMats = [];
 
     const crateMat = new THREE.MeshStandardMaterial({
       color: 0xc28a52,
@@ -1395,7 +1742,6 @@ export class PurzaEngine {
       roughness: 0.42,
       metalness: 0.08,
     });
-    const labelMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
     const palletMat = new THREE.MeshStandardMaterial({ color: 0x7c532d, roughness: 0.9 });
 
     // Wooden pallet runner beneath boxes
@@ -1434,12 +1780,22 @@ export class PurzaEngine {
       const strap = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.535, 0.815), strapMat);
       boxGrp.add(strap);
 
-      const sticker = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.16, 0.816), labelMat);
-      sticker.position.set(0.16, 0.06, 0);
-      boxGrp.add(sticker);
+      const stickerMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+      this.truckCargoStickerMats.push(stickerMat);
 
-      const topSticker = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.536, 0.2), labelMat);
-      topSticker.position.set(-0.18, 0, 0.14);
+      const sideStickerL = new THREE.Mesh(new THREE.PlaneGeometry(0.64, 0.32), stickerMat);
+      sideStickerL.position.set(-0.373, 0.02, 0);
+      sideStickerL.rotation.y = -Math.PI / 2;
+      boxGrp.add(sideStickerL);
+
+      const sideStickerR = new THREE.Mesh(new THREE.PlaneGeometry(0.64, 0.32), stickerMat);
+      sideStickerR.position.set(0.373, 0.02, 0);
+      sideStickerR.rotation.y = Math.PI / 2;
+      boxGrp.add(sideStickerR);
+
+      const topSticker = new THREE.Mesh(new THREE.PlaneGeometry(0.58, 0.29), stickerMat);
+      topSticker.position.set(0, 0.264, 0);
+      topSticker.rotation.x = -Math.PI / 2;
       boxGrp.add(topSticker);
 
       rack.add(boxGrp);
@@ -1457,12 +1813,24 @@ export class PurzaEngine {
     if (this.truckAnim.active) {
       visibleCount = this.truckAnim.phase === 'dispatch' ? this.truckAnim.loadedBoxes : 0;
     } else {
-      const readyCount = this.marketingOrders.filter((o) => o.status === 'Ready to Load').length;
-      visibleCount = Math.min(this.truckCargoCrates.length, readyCount);
+      visibleCount = Math.min(this.truckCargoCrates.length, this.truckLoadedBoxes.length);
     }
     this.truckCargoGroup.visible = visibleCount > 0;
     for (let i = 0; i < this.truckCargoCrates.length; i++) {
-      this.truckCargoCrates[i].visible = i < visibleCount;
+      const isVis = i < visibleCount;
+      this.truckCargoCrates[i].visible = isVis;
+      if (isVis && this.truckCargoStickerMats[i]) {
+        const cargo = this.truckLoadedBoxes[i] || {
+          partId: PARTS_CATALOG[i % PARTS_CATALOG.length].id,
+          partName: PARTS_CATALOG[i % PARTS_CATALOG.length].name,
+          qty: PARTS_CATALOG[i % PARTS_CATALOG.length].boxQty,
+        };
+        const tex = getLabeledBoxStickerTexture(cargo.partId, cargo.partName, cargo.qty, this.maxAniso);
+        if (this.truckCargoStickerMats[i].map !== tex) {
+          this.truckCargoStickerMats[i].map = tex;
+          this.truckCargoStickerMats[i].needsUpdate = true;
+        }
+      }
     }
   }
 
@@ -1476,73 +1844,48 @@ export class PurzaEngine {
     const customEntry = this.customCharGLBs.get('delivery_truck');
     const sourceRoot = customEntry?.scene || this.defaultTruckTemplate;
 
-    if (sourceRoot) {
-      const localContainer = new THREE.Group();
-      localContainer.name = 'truck_local_assembly';
-      const cloneRoot = SkeletonUtils.clone(sourceRoot) as THREE.Group;
-      localContainer.add(cloneRoot);
-      localContainer.updateMatrixWorld(true);
-
-      // Re-parent each wheel around its exact local-origin bounding-box axle center
-      const wheelNodes: THREE.Object3D[] = [];
-      const collectWheels = (node: THREE.Object3D) => {
-        for (let i = 0; i < node.children.length; i++) {
-          const ch = node.children[i];
-          if (/_lod/i.test(ch.name)) continue;
-          if (/wheel|tyre|tire/i.test(ch.name)) {
-            wheelNodes.push(ch);
-          } else {
-            collectWheels(ch);
-          }
-        }
-      };
-      collectWheels(cloneRoot);
-
-      for (const wObj of wheelNodes) {
-        const wb = new THREE.Box3().setFromObject(wObj);
-        if (wb.isEmpty()) continue;
-        const wc = wb.getCenter(new THREE.Vector3());
-        const radius = Math.max((wb.max.y - wb.min.y) * 0.5, 0.34);
-        const pivot = new THREE.Group();
-        pivot.name = `${wObj.name}_pivot`;
-        pivot.position.copy(wc);
-        localContainer.add(pivot);
-        pivot.attach(wObj);
-        this.truckWheels.push({ pivot, radius });
-      }
-      this.deliveryTruckGroup.add(localContainer);
-    } else {
-      // Compact temporary flatbed placeholder for the ~150ms while TAM 80 GLB finishes streaming
-      const cab = new THREE.Mesh(
-        new THREE.BoxGeometry(2.1, 1.8, 1.9),
-        new THREE.MeshStandardMaterial({ color: 0x225588, roughness: 0.35, metalness: 0.4 })
-      );
-      cab.position.set(0, 1.25, 2.15);
-      cab.castShadow = true;
-      this.deliveryTruckGroup.add(cab);
-
-      const bed = new THREE.Mesh(
-        new THREE.BoxGeometry(2.15, 0.25, 4.1),
-        new THREE.MeshStandardMaterial({ color: 0x1e3a5f, roughness: 0.7 })
-      );
-      bed.position.set(0, 0.96, -0.85);
-      bed.castShadow = true;
-      this.deliveryTruckGroup.add(bed);
-
-      const wheelGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.3, 18);
-      wheelGeo.rotateZ(Math.PI / 2);
-      for (const wx of [-0.9, 0.9]) {
-        for (const wz of [2.15, -1.3]) {
-          const pivot = new THREE.Group();
-          pivot.position.set(wx, 0.42, wz);
-          const wheel = new THREE.Mesh(wheelGeo, this.mats.rubber);
-          wheel.castShadow = true;
-          pivot.add(wheel);
-          this.deliveryTruckGroup.add(pivot);
-          this.truckWheels.push({ pivot, radius: 0.42 });
-        }
-      }
+    if (!sourceRoot) {
+      // Never construct a fake local blocky placeholder — wait until tam80FlatbedModel parses
+      this.deliveryTruckGroup.visible = false;
+      if (keepHitbox) this.deliveryTruckGroup.add(keepHitbox);
+      return;
     }
+
+    this.deliveryTruckGroup.visible = true;
+    const localContainer = new THREE.Group();
+    localContainer.name = 'truck_local_assembly';
+    const cloneRoot = SkeletonUtils.clone(sourceRoot) as THREE.Group;
+    localContainer.add(cloneRoot);
+    localContainer.updateMatrixWorld(true);
+
+    // Re-parent each wheel around its exact local-origin bounding-box axle center
+    const wheelNodes: THREE.Object3D[] = [];
+    const collectWheels = (node: THREE.Object3D) => {
+      for (let i = 0; i < node.children.length; i++) {
+        const ch = node.children[i];
+        if (/_lod/i.test(ch.name)) continue;
+        if (/wheel|tyre|tire/i.test(ch.name)) {
+          wheelNodes.push(ch);
+        } else {
+          collectWheels(ch);
+        }
+      }
+    };
+    collectWheels(cloneRoot);
+
+    for (const wObj of wheelNodes) {
+      const wb = new THREE.Box3().setFromObject(wObj);
+      if (wb.isEmpty()) continue;
+      const wc = wb.getCenter(new THREE.Vector3());
+      const radius = Math.max((wb.max.y - wb.min.y) * 0.5, 0.34);
+      const pivot = new THREE.Group();
+      pivot.name = `${wObj.name}_pivot`;
+      pivot.position.copy(wc);
+      localContainer.add(pivot);
+      pivot.attach(wObj);
+      this.truckWheels.push({ pivot, radius });
+    }
+    this.deliveryTruckGroup.add(localContainer);
 
     this.truckCargoGroup = this.buildTruckCargoStack();
     this.deliveryTruckGroup.add(this.truckCargoGroup);
@@ -1657,10 +2000,7 @@ export class PurzaEngine {
             this.truckAnim.phase = 'idle';
             this.truckAnim.currentSpeed = 0;
             this.truckAnim.waypointIdx = 0;
-            this.truckAnim.loadedBoxes = Math.min(
-              8,
-              this.marketingOrders.filter((o) => o.status === 'Ready to Load').length
-            );
+            this.truckAnim.loadedBoxes = Math.min(8, this.truckLoadedBoxes.length);
             this.syncTruckCargoCrates();
             SFX.horn();
             this.cb.onToast('TAM 80 Flatbed wapas Loading Dock par park ho gaya!');
@@ -2048,12 +2388,65 @@ export class PurzaEngine {
 
   private sendWorkerToBox(box: WorldBox): void {
     this.workerState.targetBox = box;
+    this.workerState.targetStorePartId = null;
+    this.workerState.targetDeliverMode = 'shelf';
     this.workerState.path = this.buildAgentPath(this.workerGroup.position, box.group.position, -0.35);
     this.workerState.state = 'to_box';
   }
 
+  private sendWorkerToStoreRack(partId: string, deliverMode: 'shelf' | 'truck'): void {
+    const slot = this.storeRackSlots[partId];
+    if (!slot) {
+      this.sendWorkerToRest();
+      return;
+    }
+    this.workerState.targetBox = null;
+    this.workerState.targetStorePartId = partId;
+    this.workerState.targetDeliverMode = deliverMode;
+    this.workerState.path = this.buildAgentPath(this.workerGroup.position, slot.standPos, 0);
+    this.workerState.state = 'to_store_rack';
+  }
+
+  private findNextWorkerTask(): boolean {
+    if (!this.gameState.autoWorker) return false;
+    // 1. Loose wholesale boxes dropped outside
+    if (this.worldBoxes.length > 0) {
+      this.sendWorkerToBox(this.worldBoxes[0]);
+      return true;
+    }
+    // 2. Load Accepted online order boxes 1-by-1 from Store Room onto TAM 80 Flatbed
+    if (!this.truckAnim.active && this.truckLoadedBoxes.length < 8) {
+      const acceptedOrd = this.marketingOrders.find(
+        (o) => o.status === 'Accepted' && (o.loadedBoxes || 0) < (o.requiredBoxes || o.items.length)
+      );
+      if (acceptedOrd) {
+        const neededItem =
+          acceptedOrd.items.find(
+            (it) => (it.loadedBoxes || 0) < 1 && (this.gameState.storeStock?.[it.partId] || 0) > 0
+          ) ||
+          PARTS_CATALOG.map((p) => ({ partId: p.id })).find(
+            (p) => (this.gameState.storeStock?.[p.partId] || 0) > 0
+          );
+        if (neededItem) {
+          this.sendWorkerToStoreRack(neededItem.partId, 'truck');
+          return true;
+        }
+      }
+    }
+    // 3. Restock low shop display racks from Store Room reserve stock
+    const lowPart = PARTS_CATALOG.find(
+      (p) => (this.gameState.stock[p.id] || 0) <= 1 && (this.gameState.storeStock?.[p.id] || 0) > 0
+    );
+    if (lowPart) {
+      this.sendWorkerToStoreRack(lowPart.id, 'shelf');
+      return true;
+    }
+    return false;
+  }
+
   private sendWorkerToRest(): void {
     this.workerState.targetBox = null;
+    this.workerState.targetStorePartId = null;
     this.workerState.path = this.buildAgentPath(this.workerGroup.position, WAYPOINTS.worker_rest, -0.35);
     this.workerState.state = 'to_rest';
   }
@@ -2070,14 +2463,13 @@ export class PurzaEngine {
     if (!shouldShow) {
       this.workerState.state = 'idle';
       this.workerState.targetBox = null;
+      this.workerState.targetStorePartId = null;
       this.workerState.path = [];
       return;
     }
 
     if (this.workerState.state === 'idle') {
-      if (this.gameState.autoWorker && this.worldBoxes.length > 0) {
-        this.sendWorkerToBox(this.worldBoxes[0]);
-      } else {
+      if (!this.findNextWorkerTask()) {
         let diff = 0 - this.workerGroup.rotation.y;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
@@ -2089,18 +2481,17 @@ export class PurzaEngine {
         !this.workerState.targetBox ||
         !this.worldBoxes.includes(this.workerState.targetBox)
       ) {
-        if (this.gameState.autoWorker && this.worldBoxes.length > 0) {
-          this.sendWorkerToBox(this.worldBoxes[0]);
-        } else {
-          this.sendWorkerToRest();
-        }
+        if (!this.findNextWorkerTask()) this.sendWorkerToRest();
       }
-    } else if (
-      this.workerState.state === 'to_rest' &&
-      this.gameState.autoWorker &&
-      this.worldBoxes.length > 0
-    ) {
-      this.sendWorkerToBox(this.worldBoxes[0]);
+    } else if (this.workerState.state === 'to_rest' && this.gameState.autoWorker) {
+      if (
+        this.worldBoxes.length > 0 ||
+        (!this.truckAnim.active &&
+          this.truckLoadedBoxes.length < 8 &&
+          this.marketingOrders.some((o) => o.status === 'Accepted'))
+      ) {
+        this.findNextWorkerTask();
+      }
     }
 
     let moving = false;
@@ -2135,11 +2526,7 @@ export class PurzaEngine {
       if (this.workerState.state === 'to_box') {
         const box = this.workerState.targetBox;
         if (!box || !this.worldBoxes.includes(box)) {
-          if (this.gameState.autoWorker && this.worldBoxes.length > 0) {
-            this.sendWorkerToBox(this.worldBoxes[0]);
-          } else {
-            this.sendWorkerToRest();
-          }
+          if (!this.findNextWorkerTask()) this.sendWorkerToRest();
         } else {
           this.workerGroup.rotation.y = Math.atan2(
             box.group.position.x - this.workerGroup.position.x,
@@ -2152,17 +2539,74 @@ export class PurzaEngine {
           this.workerState.timer = pickDur;
           this.workerState.actionTimer = pickDur * 0.45;
         }
+      } else if (this.workerState.state === 'to_store_rack') {
+        const pid = this.workerState.targetStorePartId;
+        const slot = pid ? this.storeRackSlots[pid] : null;
+        if (!pid || !slot || (this.gameState.storeStock?.[pid] || 0) <= 0) {
+          if (!this.findNextWorkerTask()) this.sendWorkerToRest();
+        } else {
+          this.workerGroup.rotation.y = Math.atan2(
+            slot.worldPos.x - this.workerGroup.position.x,
+            slot.worldPos.z - this.workerGroup.position.z
+          );
+          const pickDur = this.workerRig?.animator
+            ? this.workerRig.animator.getPickupDuration()
+            : 0.7;
+          this.workerState.state = 'pickup_store_rack';
+          this.workerState.timer = pickDur;
+          this.workerState.actionTimer = pickDur * 0.45;
+        }
+      } else if (this.workerState.state === 'pickup_store_rack') {
+        this.workerState.timer -= dt;
+        if (!this.workerState.carriedBox) {
+          const pid = this.workerState.targetStorePartId;
+          const part = pid ? PARTS_BY_ID[pid] : null;
+          if (!pid || !part || (this.gameState.storeStock?.[pid] || 0) <= 0) {
+            this.workerState.targetStorePartId = null;
+            if (!this.findNextWorkerTask()) this.sendWorkerToRest();
+          } else {
+            this.workerState.actionTimer -= dt;
+            if (this.workerState.actionTimer <= 0) {
+              this.gameState.storeStock[pid] = Math.max(0, (this.gameState.storeStock[pid] || 0) - 1);
+              this.refreshStoreRackSlot(pid);
+              this.save();
+              this.workerState.carriedBox = { partId: pid, qty: part.boxQty };
+              this.workerState.targetStorePartId = null;
+              const anc = this.getWorkerCarryAnchor(this.workerRig);
+              const boxM = createCarryBoxModel(pid, part.boxQty, this.mats, this.maxAniso);
+              attachHeldObject(anc, boxM, this.workerRig?.isCustomGLB ? 0.3 : 0.36, 'palm');
+              SFX.pickup();
+              this.emitSnapshot();
+            }
+          }
+        }
+        if (this.workerState.timer <= 0 && this.workerState.carriedBox) {
+          if (this.workerState.targetDeliverMode === 'truck' && !this.truckAnim.active) {
+            this.workerState.path = this.buildAgentPath(
+              this.workerGroup.position,
+              WAYPOINTS.truck_dock,
+              0
+            );
+            this.workerState.state = 'to_truck';
+          } else {
+            const slot = this.shelfSlots[this.workerState.carriedBox.partId];
+            const path = this.buildAgentPath(
+              this.workerGroup.position,
+              this.shelfAisleNode(this.workerState.carriedBox.partId),
+              -0.35
+            );
+            path.push(slot.standPos.clone());
+            this.workerState.path = path;
+            this.workerState.state = 'to_shelf';
+          }
+        }
       } else if (this.workerState.state === 'pickup_box') {
         this.workerState.timer -= dt;
         if (!this.workerState.carriedBox) {
           const box = this.workerState.targetBox;
           if (!box || !this.worldBoxes.includes(box)) {
             this.workerState.targetBox = null;
-            if (this.gameState.autoWorker && this.worldBoxes.length > 0) {
-              this.sendWorkerToBox(this.worldBoxes[0]);
-            } else {
-              this.sendWorkerToRest();
-            }
+            if (!this.findNextWorkerTask()) this.sendWorkerToRest();
           } else {
             this.workerState.actionTimer -= dt;
             if (this.workerState.actionTimer <= 0) {
@@ -2190,6 +2634,39 @@ export class PurzaEngine {
           path.push(slot.standPos.clone());
           this.workerState.path = path;
           this.workerState.state = 'to_shelf';
+        }
+      } else if (this.workerState.state === 'to_truck') {
+        this.workerGroup.rotation.y = Math.atan2(
+          this.deliveryTruckGroup.position.x - this.workerGroup.position.x,
+          this.deliveryTruckGroup.position.z - this.workerGroup.position.z
+        );
+        const pickDur = this.workerRig?.animator
+          ? this.workerRig.animator.getPickupDuration()
+          : 0.7;
+        this.workerState.state = 'place_truck';
+        this.workerState.timer = pickDur;
+        this.workerState.actionTimer = pickDur * 0.48;
+      } else if (this.workerState.state === 'place_truck') {
+        this.workerState.timer -= dt;
+        if (this.workerState.carriedBox) {
+          this.workerState.actionTimer -= dt;
+          if (this.workerState.actionTimer <= 0) {
+            const { partId, qty } = this.workerState.carriedBox;
+            this.workerState.carriedBox = null;
+            this.clearWorkerBoxVisual(this.workerRig);
+            if (!this.truckAnim.active && this.truckLoadedBoxes.length < 8) {
+              this.loadBoxOntoTruck(partId, qty, true);
+            } else {
+              if (!this.gameState.storeStock) this.gameState.storeStock = {};
+              this.gameState.storeStock[partId] = (this.gameState.storeStock[partId] || 0) + 1;
+              this.refreshStoreRackSlot(partId);
+              this.save();
+            }
+            this.emitSnapshot();
+          }
+        }
+        if (this.workerState.timer <= 0) {
+          if (!this.findNextWorkerTask()) this.sendWorkerToRest();
         }
       } else if (this.workerState.state === 'to_shelf') {
         const slot = this.workerState.carriedBox
@@ -2222,17 +2699,13 @@ export class PurzaEngine {
             this.save();
             SFX.place();
             this.cb.onToast(
-              `Worker: ${PARTS_BY_ID[partId]?.name || partId} (+${qty}) shelf par set kar diya!`
+              `Store Worker: ${PARTS_BY_ID[partId]?.name || partId} (+${qty} PCS) rack par set kar diya!`
             );
             this.emitSnapshot();
           }
         }
         if (this.workerState.timer <= 0) {
-          if (this.gameState.autoWorker && this.worldBoxes.length > 0) {
-            this.sendWorkerToBox(this.worldBoxes[0]);
-          } else {
-            this.sendWorkerToRest();
-          }
+          if (!this.findNextWorkerTask()) this.sendWorkerToRest();
         }
       } else if (this.workerState.state === 'to_rest') {
         this.workerState.state = 'idle';
@@ -2241,7 +2714,10 @@ export class PurzaEngine {
 
     if (this.workerRig?.animator) {
       const isPickAnim =
-        this.workerState.state === 'pickup_box' || this.workerState.state === 'place_shelf';
+        this.workerState.state === 'pickup_box' ||
+        this.workerState.state === 'pickup_store_rack' ||
+        this.workerState.state === 'place_shelf' ||
+        this.workerState.state === 'place_truck';
       const animState = moving ? 'walk' : isPickAnim ? 'pickup' : 'idle';
       const curSpd = moving ? this.workerRig.animator.getMoveSpeed() : 0;
       const heldMode = this.workerState.carriedBox
@@ -3827,9 +4303,13 @@ export class PurzaEngine {
   startGame(): void {
     ensureAudio();
     this.gameStarted = true;
+    if (this.marketingOrders.length === 0) {
+      this.pushGeneratedMarketingOrders(1, true);
+      this.incomingOrderTimer = 18 + Math.random() * 8;
+    }
     this.updateMonitorScreens();
     this.emitSnapshot();
-    this.cb.onToast('Purza Point Auto Mart mein khush amdeed! Counter 3 PC se order karein.');
+    this.cb.onToast('Purza Point Auto Mart mein khush amdeed! Top-Left New Order check karein.');
   }
 
   setFullscreenFlag(active: boolean): void {
@@ -3988,7 +4468,12 @@ export class PurzaEngine {
   resetGameSave(): void {
     clearSavedGameState();
     this.gameState = createDefaultState();
-    PARTS_CATALOG.forEach((p) => this.refreshShelfSlot(p.id));
+    this.truckLoadedBoxes = [];
+    PARTS_CATALOG.forEach((p) => {
+      this.refreshShelfSlot(p.id);
+      this.refreshStoreRackSlot(p.id);
+    });
+    this.syncTruckCargoCrates();
     this.updateMonitorScreens();
     this.cb.onToast('Game save reset ho gayi!');
     this.emitSnapshot();
@@ -4080,33 +4565,178 @@ export class PurzaEngine {
     return true;
   }
 
-  private pushGeneratedMarketingOrders(count: number, makeReady = false): void {
-    for (let i = 0; i < count; i++) {
-      const randCust = ONLINE_CUSTOMERS[Math.floor(Math.random() * ONLINE_CUSTOMERS.length)];
-      const p1 = PARTS_CATALOG[Math.floor(Math.random() * PARTS_CATALOG.length)];
-      const qty1 = 1 + Math.floor(Math.random() * 2);
-      const price1 = (this.gameState.prices[p1.id] || p1.sell) * qty1;
-      const items = [{ partId: p1.id, qty: qty1, price: price1 }];
-      if (Math.random() < 0.45) {
-        const p2 = PARTS_CATALOG[Math.floor(Math.random() * PARTS_CATALOG.length)];
-        const qty2 = 1;
-        const price2 = (this.gameState.prices[p2.id] || p2.sell) * qty2;
-        items.push({ partId: p2.id, qty: qty2, price: price2 });
+  private createSingleIncomingOrder(): MarketingOrder {
+    const randCust = ONLINE_CUSTOMERS[Math.floor(Math.random() * ONLINE_CUSTOMERS.length)];
+    const p1 = PARTS_CATALOG[Math.floor(Math.random() * PARTS_CATALOG.length)];
+    const qty1 = 1 + Math.floor(Math.random() * 2);
+    const price1 = (this.gameState.prices[p1.id] || p1.sell) * qty1;
+    const items: MarketingOrder['items'] = [
+      { partId: p1.id, qty: qty1, price: price1, loadedBoxes: 0 },
+    ];
+    if (Math.random() < 0.65) {
+      let p2 = PARTS_CATALOG[Math.floor(Math.random() * PARTS_CATALOG.length)];
+      if (p2.id === p1.id) {
+        p2 = PARTS_CATALOG[(PARTS_CATALOG.indexOf(p1) + 3) % PARTS_CATALOG.length];
       }
-      const total = items.reduce((s, it) => s + it.price, 0);
-      this.marketingOrders.unshift({
-        id: `MKT-${Math.floor(4000 + Math.random() * 5800)}`,
-        customer: randCust,
-        items,
-        total,
-        status: makeReady && i < 2 ? 'Ready to Load' : 'Pending Online Order',
-        eta: 15 + i * 3,
-      });
+      const qty2 = 1 + Math.floor(Math.random() * 2);
+      const price2 = (this.gameState.prices[p2.id] || p2.sell) * qty2;
+      items.push({ partId: p2.id, qty: qty2, price: price2, loadedBoxes: 0 });
     }
-    if (this.marketingOrders.length > 48) {
-      this.marketingOrders.length = 48;
+    const total = items.reduce((s, it) => s + it.price, 0);
+    return {
+      id: `MKT-${Math.floor(4000 + Math.random() * 5800)}`,
+      customer: randCust,
+      items,
+      total,
+      status: 'Pending Online Order',
+      eta: 15,
+      createdAt: Date.now(),
+      requiredBoxes: items.length,
+      loadedBoxes: 0,
+    };
+  }
+
+  private pushGeneratedMarketingOrders(count: number, notifyLatest = true): void {
+    let newest: MarketingOrder | null = null;
+    for (let i = 0; i < count; i++) {
+      const ord = this.createSingleIncomingOrder();
+      this.marketingOrders.unshift(ord);
+      if (i === 0) newest = ord;
+    }
+    if (this.marketingOrders.length > 36) {
+      this.marketingOrders.length = 36;
+    }
+    if (notifyLatest && newest) {
+      this.latestOrderNotification = newest;
     }
     syncOrdersToServer(this.marketingOrders);
+  }
+
+  dismissOrderNotification(): void {
+    this.latestOrderNotification = null;
+    this.emitSnapshot();
+  }
+
+  acceptMarketingOrder(orderId: string): void {
+    const ord = this.marketingOrders.find((o) => o.id === orderId);
+    if (!ord) return;
+    if (ord.status === 'Pending Online Order') {
+      ord.status = 'Accepted';
+      if (!ord.requiredBoxes) ord.requiredBoxes = ord.items.length;
+      if (ord.loadedBoxes === undefined) ord.loadedBoxes = 0;
+      if (this.latestOrderNotification?.id === ord.id) {
+        this.latestOrderNotification = null;
+      }
+      if (!this.tutorialDone && this.tutorialStep === 0) {
+        this.tutorialStep = 1;
+      }
+      SFX.cash();
+      syncOrdersToServer(this.marketingOrders);
+      this.cb.onToast(
+        `Order ${ord.id} Accept! Back Store Room se ${ord.requiredBoxes} box 1-1 utha kar TAM 80 Truck par load karein!`
+      );
+      this.emitSnapshot();
+    }
+  }
+
+  declineMarketingOrder(orderId: string): void {
+    const idx = this.marketingOrders.findIndex((o) => o.id === orderId);
+    if (idx < 0) return;
+    const removed = this.marketingOrders[idx];
+    this.marketingOrders.splice(idx, 1);
+    if (this.latestOrderNotification?.id === removed.id) {
+      this.latestOrderNotification = null;
+    }
+    SFX.beep();
+    syncOrdersToServer(this.marketingOrders);
+    this.emitSnapshot();
+  }
+
+  loadBoxOntoTruck(partId: string, qty: number, byWorker = false): boolean {
+    if (this.truckAnim.active || this.truckLoadedBoxes.length >= 8) return false;
+    const partName = PARTS_BY_ID[partId]?.name || partId;
+
+    // Match an Accepted order needing this part, or fall back to earliest Accepted order
+    const exactOrd = this.marketingOrders.find(
+      (o) =>
+        o.status === 'Accepted' &&
+        o.items.some((it) => it.partId === partId && (it.loadedBoxes || 0) < 1)
+    );
+    const anyOrd =
+      exactOrd ||
+      this.marketingOrders.find(
+        (o) => o.status === 'Accepted' && (o.loadedBoxes || 0) < (o.requiredBoxes || o.items.length)
+      );
+
+    if (anyOrd) {
+      const targetItem =
+        anyOrd.items.find((it) => it.partId === partId && (it.loadedBoxes || 0) < 1) ||
+        anyOrd.items.find((it) => (it.loadedBoxes || 0) < 1) ||
+        anyOrd.items[0];
+      if (targetItem) targetItem.loadedBoxes = 1;
+      anyOrd.loadedBoxes = Math.min(
+        anyOrd.requiredBoxes || anyOrd.items.length,
+        (anyOrd.loadedBoxes || 0) + 1
+      );
+      if (anyOrd.loadedBoxes >= (anyOrd.requiredBoxes || anyOrd.items.length)) {
+        anyOrd.status = 'Ready to Load';
+      }
+    }
+
+    this.truckLoadedBoxes.push({
+      partId,
+      partName,
+      qty,
+      orderId: anyOrd?.id,
+    });
+    this.syncTruckCargoCrates();
+    SFX.place();
+
+    if (!this.tutorialDone && (this.tutorialStep === 1 || this.tutorialStep === 2)) {
+      this.tutorialStep = 3;
+    }
+
+    const prefix = byWorker ? 'Store Worker' : 'Loaded';
+    this.cb.onToast(
+      `${prefix}: ${partName} (${qty} PCS) TAM 80 Flatbed par load! (${this.truckLoadedBoxes.length}/8 Boxes)`
+    );
+    syncOrdersToServer(this.marketingOrders);
+    this.save();
+    return true;
+  }
+
+  buyStoreStockBox(partId: string): boolean {
+    const p = PARTS_BY_ID[partId];
+    if (!p) return false;
+    const cost = p.wholesale * p.boxQty;
+    if (this.gameState.cash < cost) {
+      this.cb.onToast('Store Room restock ke liye cash kam hai!');
+      SFX.error();
+      return false;
+    }
+    this.gameState.cash -= cost;
+    if (!this.gameState.storeStock) this.gameState.storeStock = {};
+    this.gameState.storeStock[partId] = (this.gameState.storeStock[partId] || 0) + 1;
+    this.refreshStoreRackSlot(partId);
+    SFX.cash();
+    this.save();
+    this.cb.onToast(`1 Box ${p.name} (${p.boxQty} PCS) Store Room rack par add ho gaya!`);
+    this.emitSnapshot();
+    return true;
+  }
+
+  skipTutorial(): void {
+    this.tutorialDone = true;
+    this.tutorialStep = 4;
+    markTutorialCompleted();
+    this.emitSnapshot();
+  }
+
+  restartTutorial(): void {
+    resetTutorialCompleted();
+    this.tutorialDone = false;
+    this.tutorialStep = 0;
+    this.emitSnapshot();
   }
 
   launchMarketingCampaign(presetId: string): boolean {
@@ -4137,47 +4767,43 @@ export class PurzaEngine {
       ordersGenerated: preset.instantOrders,
       reach: preset.reachGain,
     });
-    this.pushGeneratedMarketingOrders(preset.instantOrders, true);
+    this.pushGeneratedMarketingOrders(Math.min(3, preset.instantOrders), true);
     this.customerSpawnTimer = Math.min(this.customerSpawnTimer, 0.4);
     SFX.cash();
     this.save();
     this.updateMonitorScreens();
     this.cb.onToast(
-      `📢 ${preset.name} LIVE! +${preset.instantOrders} Online Orders & ${preset.multiplier}x Showroom Traffic!`
+      `📢 ${preset.name} LIVE! Naye Online Orders & ${preset.multiplier}x Showroom Traffic!`
     );
     this.emitSnapshot();
     return true;
   }
 
   packMarketingOrder(orderId: string): void {
-    const ord = this.marketingOrders.find((o) => o.id === orderId);
-    if (!ord) return;
-    if (ord.status === 'Pending Online Order') {
-      ord.status = 'Ready to Load';
-      SFX.pickup();
-      syncOrdersToServer(this.marketingOrders);
-      this.syncTruckCargoCrates();
-      this.cb.onToast(`Order ${ord.id} pack ho kar TAM 80 Flatbed par load!`);
-      this.emitSnapshot();
-    }
+    this.acceptMarketingOrder(orderId);
   }
 
   packAllMarketingOrders(): void {
-    let packed = 0;
+    let accepted = 0;
     for (const ord of this.marketingOrders) {
       if (ord.status === 'Pending Online Order') {
-        ord.status = 'Ready to Load';
-        packed++;
+        ord.status = 'Accepted';
+        if (!ord.requiredBoxes) ord.requiredBoxes = ord.items.length;
+        if (ord.loadedBoxes === undefined) ord.loadedBoxes = 0;
+        accepted++;
       }
     }
-    if (packed === 0) {
-      this.cb.onToast('Tamam orders pehle hi Ready to Load hain!');
+    if (accepted === 0) {
+      this.cb.onToast('Koi pending order nahi hai!');
       return;
     }
+    if (!this.tutorialDone && this.tutorialStep === 0) {
+      this.tutorialStep = 1;
+    }
+    this.latestOrderNotification = null;
     SFX.pickup();
     syncOrdersToServer(this.marketingOrders);
-    this.syncTruckCargoCrates();
-    this.cb.onToast(`${packed} online orders pack ho kar TAM 80 Flatbed par load ho gaye!`);
+    this.cb.onToast(`${accepted} orders Accept ho gaye! Store Room se boxes 1-1 TAM 80 Truck par load karein!`);
     this.emitSnapshot();
   }
 
@@ -4252,37 +4878,64 @@ export class PurzaEngine {
       return;
     }
     const readyFirst = this.marketingOrders.filter((o) => o.status === 'Ready to Load');
-    const readyOrders =
+    const acceptedOrds = this.marketingOrders.filter((o) => o.status === 'Accepted');
+    const loadedOrderIds = new Set(
+      this.truckLoadedBoxes.map((b) => b.orderId).filter((id): id is string => Boolean(id))
+    );
+    const matchingAccepted = acceptedOrds.filter((o) => loadedOrderIds.has(o.id));
+    const batch =
       readyFirst.length > 0
-        ? readyFirst
-        : this.marketingOrders.filter((o) => o.status === 'Pending Online Order');
-    if (readyOrders.length === 0) {
-      this.cb.onToast('Koi ready order nahi hai load karne ke liye!');
+        ? readyFirst.slice(0, 8)
+        : matchingAccepted.length > 0
+          ? matchingAccepted.slice(0, 8)
+          : [];
+
+    if (this.truckLoadedBoxes.length === 0 && batch.length === 0) {
+      this.cb.onToast(
+        'Pehle Store Room ya Shelf se boxes 1-by-1 utha kar TAM 80 Truck par load karein!'
+      );
       SFX.error();
       return;
     }
-    const batch = readyOrders.slice(0, 8);
+
     batch.forEach((ord) => {
       ord.status = 'Delivered';
       const idx = this.marketingOrders.indexOf(ord);
       if (idx >= 0) this.marketingOrders.splice(idx, 1);
     });
-    for (let i = 0; i < batch.length; i++) {
-      const randCust = ONLINE_CUSTOMERS[Math.floor(Math.random() * ONLINE_CUSTOMERS.length)];
-      const p = PARTS_CATALOG[Math.floor(Math.random() * PARTS_CATALOG.length)];
-      const qty = 1 + Math.floor(Math.random() * 2);
-      const price = (this.gameState.prices[p.id] || p.sell) * qty;
-      this.marketingOrders.push({
-        id: `MKT-${Math.floor(4000 + Math.random() * 5000)}`,
-        customer: randCust,
-        items: [{ partId: p.id, qty, price }],
-        total: price,
-        status: 'Pending Online Order',
-        eta: 20,
-      });
+
+    // If loose boxes without attached orderId were loaded, create payout record from loaded items
+    const dispatchOrders =
+      batch.length > 0
+        ? batch
+        : [
+            {
+              id: `CARGO-${Math.floor(100 + Math.random() * 899)}`,
+              customer: ONLINE_CUSTOMERS[0],
+              items: this.truckLoadedBoxes.map((b) => ({
+                partId: b.partId,
+                qty: b.qty,
+                price: (this.gameState.prices[b.partId] || PARTS_BY_ID[b.partId]?.sell || 1200) * 1,
+              })),
+              total: this.truckLoadedBoxes.reduce(
+                (s, b) =>
+                  s + (this.gameState.prices[b.partId] || PARTS_BY_ID[b.partId]?.sell || 1200),
+                0
+              ),
+              status: 'Delivered' as const,
+              eta: 0,
+            },
+          ];
+
+    const loadedBoxes = Math.min(8, Math.max(1, this.truckLoadedBoxes.length || dispatchOrders.length));
+    this.truckLoadedBoxes = [];
+
+    if (!this.tutorialDone && this.tutorialStep <= 3) {
+      this.tutorialStep = 4;
+      this.tutorialDone = true;
+      markTutorialCompleted();
     }
 
-    const loadedBoxes = Math.min(8, Math.max(1, batch.length));
     this.truckAnim = {
       active: true,
       phase: 'dispatch',
@@ -4290,7 +4943,7 @@ export class PurzaEngine {
       waypointIdx: 0,
       pauseTimer: 0,
       currentSpeed: 2.0,
-      targetOrders: batch,
+      targetOrders: dispatchOrders,
       deliveredStops: 0,
       loadedBoxes,
       earnedSoFar: 0,
@@ -4300,7 +4953,7 @@ export class PurzaEngine {
     this.syncTruckCargoCrates();
     SFX.horn();
     this.cb.onToast(
-      `TAM 80 Flatbed ${batch.length} cargo boxes ke sath GPS route par rawana! Phone Map par track karein.`
+      `TAM 80 Flatbed ${loadedBoxes} cargo boxes ke sath GPS route par rawana! GTA Map par live track karein.`
     );
     this.save();
     syncOrdersToServer(this.marketingOrders);
@@ -4850,10 +5503,7 @@ export class PurzaEngine {
       camId: activeRig ? activeRig.spec.id : 'QUAD',
     };
 
-    const readyDockedCount = Math.min(
-      8,
-      this.marketingOrders.filter((o) => o.status === 'Ready to Load').length
-    );
+    const readyDockedCount = Math.min(8, this.truckLoadedBoxes.length);
     const truckTelemetry: TruckTelemetry = {
       active: this.truckAnim.active,
       phase: this.truckAnim.phase,
@@ -4905,6 +5555,7 @@ export class PurzaEngine {
         extraCustomerSlots: [...(this.gameState.extraCustomerSlots || [])],
         charClipMap: { ...(this.gameState.charClipMap || {}) },
         stock: { ...this.gameState.stock },
+        storeStock: { ...(this.gameState.storeStock || {}) },
         prices: { ...this.gameState.prices },
       },
       heldBox: this.heldBox
@@ -4912,10 +5563,21 @@ export class PurzaEngine {
             partId: this.heldBox.partId,
             partName: PARTS_BY_ID[this.heldBox.partId]?.name || this.heldBox.partId,
             qty: this.heldBox.qty,
+            source: this.heldBox.source,
           }
         : null,
       interactLabel: this.lastInteractLabel,
-      marketingOrders: this.marketingOrders.map((o) => ({ ...o })),
+      marketingOrders: this.marketingOrders.map((o) => ({
+        ...o,
+        items: o.items.map((it) => ({ ...it })),
+      })),
+      latestOrderNotification: this.latestOrderNotification
+        ? {
+            ...this.latestOrderNotification,
+            items: this.latestOrderNotification.items.map((it) => ({ ...it })),
+          }
+        : null,
+      truckCargoItems: this.truckLoadedBoxes.map((b) => ({ ...b })),
       wholesaleOrders: this.wholesaleOrders.map((o) => ({ ...o })),
       truckActive: this.truckAnim.active,
       truckPhase: this.truckAnim.phase,
@@ -4928,6 +5590,8 @@ export class PurzaEngine {
       billingSession,
       cctv,
       notes: this.notesText,
+      tutorialStep: this.tutorialStep,
+      tutorialDone: this.tutorialDone,
     };
   }
 
@@ -5040,10 +5704,10 @@ export class PurzaEngine {
 
       this.interactPulse = Math.max(0, this.interactPulse - dt * 5.2);
       const curSpd = blocked ? 0 : Math.hypot(this.player.vel.x, this.player.vel.y);
-      const readyOrdCount = this.marketingOrders.filter(
-        (o) => o.status === 'Ready to Load' || o.status === 'Pending Online Order'
+      const openOrdCount = this.marketingOrders.filter(
+        (o) => o.status === 'Pending Online Order' || o.status === 'Accepted' || o.status === 'Ready to Load'
       ).length;
-      this.fpsHandRig.updatePhoneScreen(this.gameState, readyOrdCount);
+      this.fpsHandRig.updatePhoneScreen(this.gameState, openOrdCount);
       this.fpsHandRig.update(dt, {
         spd: curSpd,
         bobPhase: this.player.bobPhase,
@@ -5051,6 +5715,18 @@ export class PurzaEngine {
         holdingPhone: this.phoneOpen,
         interactPulse: this.interactPulse,
       });
+
+      // Live 1-by-1 incoming online orders stream (alerts Top-Left even when Phone is closed!)
+      if (openOrdCount < 10) {
+        this.incomingOrderTimer -= dt;
+        if (this.incomingOrderTimer <= 0) {
+          this.pushGeneratedMarketingOrders(1, true);
+          SFX.beep();
+          const hasCamp = this.gameState.activeCampaigns.length > 0;
+          this.incomingOrderTimer = hasCamp ? 11 : 22 + Math.random() * 10;
+          this.emitSnapshot();
+        }
+      }
 
       // Marketing campaigns countdown & trickle orders
       if (this.gameState.activeCampaigns.length > 0) {

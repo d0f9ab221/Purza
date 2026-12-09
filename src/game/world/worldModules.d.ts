@@ -38,12 +38,20 @@ export interface PurzaStairSpec {
   endY: number;
 }
 
+export interface PurzaStoreRackSpec {
+  x: number;
+  z: number;
+  tiers: [number, number];
+  slotsX: [number, number];
+}
+
 export interface PurzaWorldInstance {
   solids: PurzaSolidBox[];
   upperDecks: PurzaUpperDeckSpec[];
   stairs: PurzaStairSpec[];
   isBlocked: (x: number, z: number, r?: number, y?: number) => boolean;
   shelves: PurzaShelfSpec[];
+  storeRacks: PurzaStoreRackSpec[];
   turntables: Array<{ group: THREE.Group; spot: PurzaShowroomSpot }>;
   hemi: THREE.HemisphereLight;
   sun: THREE.DirectionalLight;
@@ -66,6 +74,7 @@ export interface PurzaWorldInstance {
 declare module './purzaWorld.js' {
   export type {
     PurzaShelfSpec,
+    PurzaStoreRackSpec,
     PurzaShowroomSpot,
     PurzaSolidBox,
     PurzaUpperDeckSpec,

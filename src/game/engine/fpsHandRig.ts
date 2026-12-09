@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { fmtPKR } from '../../data/catalog';
+import { getLabeledBoxStickerTexture } from '../../data/partIcons';
 import type { GameState } from '../../types/game';
 
 interface FingerRig {
@@ -118,6 +119,8 @@ export class FPSHandRig {
   private readonly phoneFallbackMesh: THREE.Mesh;
   private readonly phoneScreenTex: THREE.CanvasTexture;
   private readonly phoneScreenCtx: CanvasRenderingContext2D | null;
+  private readonly boxStickerMat: THREE.MeshBasicMaterial;
+  private lastBoxStickerKey = '';
   private lastScreenKey = '';
   private disposed = false;
 
@@ -473,12 +476,30 @@ export class FPSHandRig {
     );
     this.boxAnchor.add(tape);
 
-    const sticker = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.14, 0.07),
-      new THREE.MeshBasicMaterial({ color: 0xfef3c7 })
-    );
-    sticker.position.set(0, 0.03, 0.137);
-    this.boxAnchor.add(sticker);
+    const stickerMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    this.boxStickerMat = stickerMat;
+
+    const topSticker = new THREE.Mesh(new THREE.PlaneGeometry(0.25, 0.125), stickerMat);
+    topSticker.position.set(0, 0.107, 0);
+    topSticker.rotation.x = -Math.PI / 2;
+    this.boxAnchor.add(topSticker);
+
+    const frontSticker = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.12), stickerMat);
+    frontSticker.position.set(0, 0.015, 0.137);
+    this.boxAnchor.add(frontSticker);
+
+    const backSticker = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.12), stickerMat);
+    backSticker.position.set(0, 0.015, -0.137);
+    backSticker.rotation.y = Math.PI;
+    this.boxAnchor.add(backSticker);
+  }
+
+  public updateHeldBoxLabel(partId: string, partName: string, qty: number): void {
+    const key = `${partId}_${qty}`;
+    if (key === this.lastBoxStickerKey) return;
+    this.lastBoxStickerKey = key;
+    this.boxStickerMat.map = getLabeledBoxStickerTexture(partId, partName, qty, 4);
+    this.boxStickerMat.needsUpdate = true;
   }
 
   private async loadLocalSmartphoneModel(): Promise<void> {

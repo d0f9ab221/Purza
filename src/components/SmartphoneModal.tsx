@@ -5,6 +5,7 @@ import {
   PARTS_CATALOG,
   fmtPKR,
 } from '../data/catalog';
+import { PartIcon } from '../data/partIcons';
 import type { PurzaEngine } from '../game/engine/PurzaEngine';
 import type { GameSnapshot } from '../types/game';
 import { GtaCargoMap } from './GtaCargoMap';
@@ -25,6 +26,9 @@ interface SmartphoneModalProps {
   open: boolean;
   snapshot: GameSnapshot;
   engine: PurzaEngine | null;
+  initialApp?: PhoneAppId | null;
+  initialOrderId?: string | null;
+  onConsumeInitialTarget?: () => void;
   onClose: () => void;
 }
 
@@ -32,11 +36,50 @@ export const SmartphoneModal: React.FC<SmartphoneModalProps> = ({
   open,
   snapshot,
   engine,
+  initialApp,
+  initialOrderId,
+  onConsumeInitialTarget,
   onClose,
 }) => {
   const [activeApp, setActiveApp] = useState<PhoneAppId>('home');
-  const [orderFilter, setOrderFilter] = useState<'all' | 'ready' | 'pending'>('all');
+  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
+  const [orderFilter, setOrderFilter] = useState<'all' | 'pending' | 'accepted' | 'ready'>('all');
   const [stockSearch, setStockSearch] = useState('');
+  const [vp, setVp] = useState(() => {
+    if (typeof window === 'undefined') return { vw: 1280, vh: 720 };
+    return {
+      vw: Math.round(window.visualViewport?.width || window.innerWidth),
+      vh: Math.round(window.visualViewport?.height || window.innerHeight),
+    };
+  });
+
+  useEffect(() => {
+    if (!open) return;
+    if (initialApp || initialOrderId) {
+      if (initialApp) setActiveApp(initialApp);
+      else if (initialOrderId) setActiveApp('orders');
+      if (initialOrderId) setSelectedOrderId(initialOrderId);
+      onConsumeInitialTarget?.();
+    }
+  }, [open, initialApp, initialOrderId, onConsumeInitialTarget]);
+
+  useEffect(() => {
+    const syncViewport = () => {
+      setVp({
+        vw: Math.round(window.visualViewport?.width || window.innerWidth),
+        vh: Math.round(window.visualViewport?.height || window.innerHeight),
+      });
+    };
+    syncViewport();
+    window.addEventListener('resize', syncViewport);
+    window.addEventListener('orientationchange', syncViewport);
+    window.visualViewport?.addEventListener('resize', syncViewport);
+    return () => {
+      window.removeEventListener('resize', syncViewport);
+      window.removeEventListener('orientationchange', syncViewport);
+      window.visualViewport?.removeEventListener('resize', syncViewport);
+    };
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -54,6 +97,7 @@ export const SmartphoneModal: React.FC<SmartphoneModalProps> = ({
     truckActive,
     truckPhase,
     truckTelemetry,
+    truckCargoItems,
     playerPose,
     cctv,
     isMuted,
@@ -64,6 +108,10 @@ export const SmartphoneModal: React.FC<SmartphoneModalProps> = ({
 
   const readyOrders = useMemo(
     () => marketingOrders.filter((o) => o.status === 'Ready to Load'),
+    [marketingOrders]
+  );
+  const acceptedOrders = useMemo(
+    () => marketingOrders.filter((o) => o.status === 'Accepted'),
     [marketingOrders]
   );
   const pendingOrders = useMemo(
@@ -98,9 +146,18 @@ export const SmartphoneModal: React.FC<SmartphoneModalProps> = ({
 
   const filteredOrders = useMemo(() => {
     if (orderFilter === 'ready') return readyOrders;
+    if (orderFilter === 'accepted') return acceptedOrders;
     if (orderFilter === 'pending') return pendingOrders;
     return marketingOrders;
-  }, [orderFilter, readyOrders, pendingOrders, marketingOrders]);
+  }, [orderFilter, readyOrders, acceptedOrders, pendingOrders, marketingOrders]);
+
+  const selectedOrder = useMemo(
+    () =>
+      selectedOrderId
+        ? marketingOrders.find((o) => o.id === selectedOrderId) || null
+        : null,
+    [selectedOrderId, marketingOrders]
+  );
 
   const filteredParts = useMemo(() => {
     const q = stockSearch.trim().toLowerCase();
@@ -265,7 +322,7 @@ export const SmartphoneModal: React.FC<SmartphoneModalProps> = ({
       id: 'orders',
       label: 'Orders',
       bg: 'linear-gradient(145deg, #10b981, #047857)',
-      badge: readyOrders.length + pendingOrders.length,
+      badge: readyOrders.length + acceptedOrders.length + pendingOrders.length,
     },
     {
       id: 'marketing',
@@ -309,10 +366,128 @@ export const SmartphoneModal: React.FC<SmartphoneModalProps> = ({
 
   const xpIntoLevel = gameState.xp % 200;
 
+  // Responsive handheld geometry: switches to Landscape Handheld on short wide mobile screens,
+  // and scales proportionally so 100% of the phone sits cleanly below the HUD top-bar.
+  const isLandscapeMobile = vp.vw > vp.vh && vp.vh < 560;
+  const topReserve = vp.vh < 560 ? 50 : 58;
+  const horizReserve = vp.vw < 500 ? 14 : 24;
+  const availW = Math.max(240, vp.vw - horizReserve);
+  const availH = Math.max(220, vp.vh - topReserve - 10);
+  const baseW = isLandscapeMobile ? 620 : 354;
+  const baseH = isLandscapeMobile ? 330 : 646;
+  const phoneScale = Math.min(1, availW / baseW, availH / baseH);
+  const outerW = Math.round(baseW * phoneScale);
+  const outerH = Math.round(baseH * phoneScale);
+
+  const summaryWidget = (
+    <div className="phone-widget-hero">
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <div className="text-[11px] text-sky-200/90 font-medium">
+            Purza Point Cash
+          </div>
+          <div className="text-[20px] font-extrabold text-white tabular-nums leading-tight mt-0.5">
+            {fmtPKR(gameState.cash)}
+          </div>
+        </div>
+        <div className="text-right tabular-nums">
+          <div className="text-[11px] text-emerald-300 font-semibold">
+            Sales {fmtPKR(gameState.todaySales)}
+          </div>
+          <div className="text-[10px] text-slate-300 mt-0.5">
+            {cctv.customerCount} Inside · {gameState.rating.toFixed(1)}★
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-3 gap-1.5 mt-2.5">
+        <button
+          type="button"
+          className="phone-quick-btn bg-emerald-500 text-slate-950 font-bold"
+          onClick={() => setActiveApp('map')}
+        >
+          {truckActive ? `GPS ${truckTelemetry.speedKmh}km/h` : 'Truck GPS'}
+        </button>
+        <button
+          type="button"
+          className="phone-quick-btn bg-amber-500 text-slate-950 font-bold"
+          onClick={() => {
+            if (truckActive) {
+              setActiveApp('map');
+            } else {
+              engine?.dispatchDeliveryTruck();
+            }
+          }}
+        >
+          {truckActive ? 'Live Route' : `Ship (${readyOrders.length})`}
+        </button>
+        <button
+          type="button"
+          className="phone-quick-btn bg-slate-800 text-slate-100 border border-slate-600 font-semibold"
+          onClick={() => setActiveApp('details')}
+        >
+          Store Info
+        </button>
+      </div>
+    </div>
+  );
+
+  const truckTrackerCard = (
+    <button
+      type="button"
+      onClick={() => setActiveApp('map')}
+      className="phone-card w-full text-left flex items-center justify-between gap-2 hover:border-emerald-500/60 transition-colors cursor-pointer"
+    >
+      <div className="min-w-0">
+        <div className="flex items-center gap-1.5 text-[11px] font-bold text-white">
+          <span
+            className={`inline-block w-2 h-2 rounded-full ${
+              truckActive ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'
+            }`}
+          />
+          <span>TAM 80 Flatbed</span>
+          <span className="text-slate-400 font-semibold tabular-nums">
+            · {truckCargoItems.length}/8 Boxes
+          </span>
+        </div>
+        <div className="text-[10px] text-slate-400 truncate mt-0.5 tabular-nums">
+          {truckActive
+            ? `${truckTelemetry.destinationName} · ${truckTelemetry.speedKmh} km/h · ETA ${truckTelemetry.etaSec}s`
+            : 'Loading Dock par tayyar · GTA GPS kholein'}
+        </div>
+      </div>
+      <span className="text-[11px] font-bold text-emerald-400 shrink-0">
+        Map →
+      </span>
+    </button>
+  );
+
+  const appGrid = (
+    <div className="phone-icon-grid">
+      {launcherApps.map((app) => (
+        <button
+          key={app.id}
+          type="button"
+          className="phone-app-tile"
+          onClick={() => setActiveApp(app.id)}
+        >
+          <div className="phone-app-squircle" style={{ background: app.bg }}>
+            {renderAppIcon(app.id)}
+            {app.badge !== undefined && (
+              <span className="phone-app-badge">{app.badge}</span>
+            )}
+          </div>
+          <span className="phone-app-label">{app.label}</span>
+        </button>
+      ))}
+    </div>
+  );
+
   return (
     <div
       id="phone-overlay"
-      className="phone-overlay-backdrop"
+      className={`phone-overlay-backdrop ${isLandscapeMobile ? 'phone-backdrop-centered' : ''}`}
+      style={{ paddingTop: topReserve, paddingBottom: 10 }}
       role="dialog"
       aria-modal="true"
       aria-label="Handheld Smartphone"
@@ -320,252 +495,252 @@ export const SmartphoneModal: React.FC<SmartphoneModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="phone-hand-stage">
-        {/* Titanium Flagship Phone Hardware Frame */}
-        <div className="phone-chassis">
-          {/* Side physical hardware buttons */}
-          <span className="hw-btn hw-vol-up" aria-hidden="true" />
-          <span className="hw-btn hw-vol-dn" aria-hidden="true" />
-          <button
-            type="button"
-            className="hw-btn hw-power"
-            title="Lock / Pocket Phone (P)"
-            aria-label="Pocket Phone"
-            onClick={onClose}
-          />
+      <div className="phone-hand-stage" style={{ width: outerW, height: outerH }}>
+        <div
+          className="phone-scale-box"
+          style={{
+            width: baseW,
+            height: baseH,
+            transform: phoneScale < 0.999 ? `scale(${phoneScale})` : undefined,
+            transformOrigin: 'top left',
+          }}
+        >
+          {/* Titanium Flagship Phone Hardware Frame */}
+          <div className={`phone-chassis ${isLandscapeMobile ? 'landscape-mode' : ''}`}>
+            {/* Side physical hardware buttons */}
+            <span className="hw-btn hw-vol-up" aria-hidden="true" />
+            <span className="hw-btn hw-vol-dn" aria-hidden="true" />
+            <button
+              type="button"
+              className="hw-btn hw-power"
+              title="Lock / Pocket Phone (P)"
+              aria-label="Pocket Phone"
+              onClick={onClose}
+            />
 
-          <div className="phone-screen">
-            {/* Top Status Bar + Dynamic Island */}
-            <div className="phone-statusbar">
-              <span className="tabular-nums font-bold text-[12px] text-slate-100">
-                {hrs}:{mins}
-              </span>
-              <div className="phone-dynamic-island">
-                <span className="di-cam" />
-                <span className="di-label">
-                  {activeBoostMult > 1 ? `AD ${activeBoostMult.toFixed(1)}x` : `DAY ${gameState.day}`}
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-300 tabular-nums">
-                <span>5G</span>
-                <span className="phone-battery">
-                  <span className="phone-battery-fill" />
-                </span>
-              </div>
-            </div>
-
-            {/* In-App Top Header Bar */}
-            <div className="phone-appbar">
-              {activeApp !== 'home' ? (
-                <button
-                  type="button"
-                  className="phone-back-btn"
-                  onClick={() => setActiveApp('home')}
-                >
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
-                    <path
-                      d="M15 18L9 12L15 6"
-                      stroke="currentColor"
-                      strokeWidth="2.4"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  </svg>
-                  <span>Home</span>
-                </button>
-              ) : (
-                <div className="flex flex-col">
-                  <span className="text-[13px] font-extrabold text-white tracking-tight leading-none">
-                    {appMeta[activeApp].title}
-                  </span>
-                  <span className="text-[10.5px] text-slate-400 mt-0.5">
-                    {appMeta[activeApp].subtitle}
-                  </span>
-                </div>
-              )}
-
-              {activeApp !== 'home' && (
-                <div className="text-center min-w-0">
-                  <div className="text-[13px] font-bold text-white truncate">
-                    {appMeta[activeApp].title}
-                  </div>
-                  <div className="text-[10px] text-slate-400 truncate">
-                    {appMeta[activeApp].subtitle}
-                  </div>
-                </div>
-              )}
-
-              <button
-                type="button"
-                className="phone-pocket-btn"
-                onClick={onClose}
-                title="Phone jeb mein rakhein (P)"
-              >
-                Pocket
-              </button>
-            </div>
-
-            {/* Scrollable Screen Body */}
-            <div className={`phone-content ${activeApp === 'map' ? 'phone-content-map' : ''}`}>
-              {activeApp === 'home' && (
-                <div className="flex flex-col gap-3">
-                  {/* Live Store Summary Widget */}
-                  <div className="phone-widget-hero">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="text-[11px] text-sky-200/90 font-medium">
-                          Purza Point Cash Balance
-                        </div>
-                        <div className="text-[22px] font-extrabold text-white tabular-nums leading-tight mt-0.5">
-                          {fmtPKR(gameState.cash)}
-                        </div>
-                      </div>
-                      <div className="text-right tabular-nums">
-                        <div className="text-[11px] text-emerald-300 font-semibold">
-                          Sales {fmtPKR(gameState.todaySales)}
-                        </div>
-                        <div className="text-[10.5px] text-slate-300 mt-0.5">
-                          {cctv.customerCount} Inside · {gameState.rating.toFixed(1)} Star
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-3 gap-1.5 mt-3">
-                      <button
-                        type="button"
-                        className="phone-quick-btn bg-emerald-500 text-slate-950 font-bold"
-                        onClick={() => setActiveApp('map')}
-                      >
-                        {truckActive ? `GPS ${truckTelemetry.speedKmh}km/h` : 'Truck GPS'}
-                      </button>
-                      <button
-                        type="button"
-                        className="phone-quick-btn bg-amber-500 text-slate-950 font-bold"
-                        onClick={() => {
-                          if (truckActive) {
-                            setActiveApp('map');
-                          } else {
-                            engine?.dispatchDeliveryTruck();
-                          }
-                        }}
-                      >
-                        {truckActive ? 'Live Route' : `Ship (${readyOrders.length})`}
-                      </button>
-                      <button
-                        type="button"
-                        className="phone-quick-btn bg-slate-800 text-slate-100 border border-slate-600 font-semibold"
-                        onClick={() => setActiveApp('details')}
-                      >
-                        Store Info
-                      </button>
-                    </div>
+            <div className="phone-screen">
+              {isLandscapeMobile && (
+                <aside className="phone-landscape-rail" aria-label="Phone Quick Navigation">
+                  <div className="phone-rail-clock tabular-nums">
+                    <span className="text-[11px] font-extrabold text-white leading-none">
+                      {hrs}:{mins}
+                    </span>
+                    <span className="text-[9px] font-bold text-amber-300 mt-0.5 leading-none">
+                      {activeBoostMult > 1 ? `AD ${activeBoostMult.toFixed(1)}x` : `DAY ${gameState.day}`}
+                    </span>
                   </div>
 
-                  {/* Compact Live TAM 80 Truck GPS Tracker Card */}
+                  <div className="phone-rail-nav">
+                    <button
+                      type="button"
+                      className={`phone-rail-btn ${activeApp === 'home' ? 'active' : ''}`}
+                      onClick={() => setActiveApp('home')}
+                    >
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+                        <path
+                          d="M3 10.5L12 3L21 10.5V20C21 20.6 20.6 21 20 21H4C3.4 21 3 20.6 3 20V10.5Z"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                        />
+                      </svg>
+                      <span>Home</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`phone-rail-btn ${activeApp === 'map' ? 'active' : ''}`}
+                      onClick={() => setActiveApp('map')}
+                    >
+                      {renderAppIcon('map')}
+                      <span>GPS</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`phone-rail-btn ${activeApp === 'orders' ? 'active' : ''}`}
+                      onClick={() => setActiveApp('orders')}
+                    >
+                      {renderAppIcon('orders')}
+                      <span>Orders</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`phone-rail-btn ${activeApp === 'marketing' ? 'active' : ''}`}
+                      onClick={() => setActiveApp('marketing')}
+                    >
+                      {renderAppIcon('marketing')}
+                      <span>Ads</span>
+                    </button>
+                  </div>
+
                   <button
                     type="button"
-                    onClick={() => setActiveApp('map')}
-                    className="phone-card w-full text-left flex items-center justify-between gap-2 hover:border-emerald-500/60 transition-colors cursor-pointer"
+                    className="phone-rail-pocket"
+                    onClick={onClose}
+                    title="Phone jeb mein rakhein (P)"
                   >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 text-[11.5px] font-bold text-white">
-                        <span
-                          className={`inline-block w-2 h-2 rounded-full ${
-                            truckActive ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'
-                          }`}
-                        />
-                        <span>TAM 80 Flatbed</span>
-                        <span className="text-slate-400 font-semibold tabular-nums">
-                          · {truckTelemetry.loadedBoxes}/8 Boxes
+                    Pocket
+                  </button>
+                </aside>
+              )}
+
+              <div className="phone-landscape-main">
+                {/* Portrait Top Status Bar + Dynamic Island */}
+                {!isLandscapeMobile && (
+                  <div className="phone-statusbar">
+                    <span className="tabular-nums font-bold text-[12px] text-slate-100">
+                      {hrs}:{mins}
+                    </span>
+                    <div className="phone-dynamic-island">
+                      <span className="di-cam" />
+                      <span className="di-label">
+                        {activeBoostMult > 1 ? `AD ${activeBoostMult.toFixed(1)}x` : `DAY ${gameState.day}`}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-300 tabular-nums">
+                      <span>5G</span>
+                      <span className="phone-battery">
+                        <span className="phone-battery-fill" />
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {/* In-App Top Header Bar (Portrait always; Landscape only inside sub-apps) */}
+                {(!isLandscapeMobile || activeApp !== 'home') && (
+                  <div className="phone-appbar">
+                    {activeApp !== 'home' ? (
+                      <button
+                        type="button"
+                        className="phone-back-btn"
+                        onClick={() => setActiveApp('home')}
+                      >
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+                          <path
+                            d="M15 18L9 12L15 6"
+                            stroke="currentColor"
+                            strokeWidth="2.4"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        </svg>
+                        <span>Home</span>
+                      </button>
+                    ) : (
+                      <div className="flex flex-col">
+                        <span className="text-[13px] font-extrabold text-white tracking-tight leading-none">
+                          {appMeta[activeApp].title}
+                        </span>
+                        <span className="text-[10.5px] text-slate-400 mt-0.5">
+                          {appMeta[activeApp].subtitle}
                         </span>
                       </div>
-                      <div className="text-[10.5px] text-slate-400 truncate mt-0.5 tabular-nums">
-                        {truckActive
-                          ? `${truckTelemetry.destinationName} · ${truckTelemetry.speedKmh} km/h · ETA ${truckTelemetry.etaSec}s`
-                          : 'Loading Dock par tayyar · Real GTA GPS Map kholein'}
-                      </div>
-                    </div>
-                    <span className="text-[11px] font-bold text-emerald-400 shrink-0">
-                      Map →
-                    </span>
-                  </button>
+                    )}
 
-                  {/* Iconic App Grid */}
-                  <div className="phone-icon-grid">
-                    {launcherApps.map((app) => (
-                      <button
-                        key={app.id}
-                        type="button"
-                        className="phone-app-tile"
-                        onClick={() => setActiveApp(app.id)}
-                      >
-                        <div className="phone-app-squircle" style={{ background: app.bg }}>
-                          {renderAppIcon(app.id)}
-                          {app.badge !== undefined && (
-                            <span className="phone-app-badge">{app.badge}</span>
+                    {activeApp !== 'home' && (
+                      <div className="text-center min-w-0">
+                        <div className="text-[13px] font-bold text-white truncate">
+                          {appMeta[activeApp].title}
+                        </div>
+                        {!isLandscapeMobile && (
+                          <div className="text-[10px] text-slate-400 truncate">
+                            {appMeta[activeApp].subtitle}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      className="phone-pocket-btn"
+                      onClick={onClose}
+                      title="Phone jeb mein rakhein (P)"
+                    >
+                      Pocket
+                    </button>
+                  </div>
+                )}
+
+                {/* Scrollable Screen Body */}
+                <div className={`phone-content ${activeApp === 'map' ? 'phone-content-map' : ''}`}>
+                  {activeApp === 'home' && (
+                    isLandscapeMobile ? (
+                      <div className="phone-landscape-home">
+                        <div className="flex flex-col gap-2 min-w-0">
+                          {summaryWidget}
+                          {truckTrackerCard}
+                          {gameState.activeCampaigns.length > 0 && (
+                            <div className="phone-card">
+                              <div className="flex items-center justify-between text-[11px] font-bold text-amber-300 tabular-nums">
+                                <span>Live Ads ({gameState.activeCampaigns.length})</span>
+                                <span>{activeBoostMult.toFixed(1)}x Footfall</span>
+                              </div>
+                            </div>
                           )}
                         </div>
-                        <span className="phone-app-label">{app.label}</span>
-                      </button>
-                    ))}
-                  </div>
-
-                  {/* Active Marketing Banner / Delivery Tracker */}
-                  {gameState.activeCampaigns.length > 0 && (
-                    <div className="phone-card">
-                      <div className="flex items-center justify-between text-[11.5px] font-bold text-amber-300">
-                        <span>Live Marketing Campaigns</span>
-                        <span className="tabular-nums">{activeBoostMult.toFixed(1)}x Footfall</span>
+                        <div className="min-w-0">{appGrid}</div>
                       </div>
-                      <div className="mt-1.5 flex flex-col gap-1.5">
-                        {gameState.activeCampaigns.map((camp) => (
-                          <div key={camp.id} className="text-[11px] text-slate-200">
-                            <div className="flex justify-between tabular-nums">
-                              <span className="truncate font-semibold">{camp.name}</span>
-                              <span className="text-amber-300 shrink-0 ml-2">
-                                {Math.ceil(camp.remainingSec)}s left
-                              </span>
+                    ) : (
+                      <div className="flex flex-col gap-3">
+                        {summaryWidget}
+                        {truckTrackerCard}
+                        {appGrid}
+
+                        {gameState.activeCampaigns.length > 0 && (
+                          <div className="phone-card">
+                            <div className="flex items-center justify-between text-[11.5px] font-bold text-amber-300">
+                              <span>Live Marketing Campaigns</span>
+                              <span className="tabular-nums">{activeBoostMult.toFixed(1)}x Footfall</span>
                             </div>
-                            <div className="h-1.5 bg-slate-800 rounded-full overflow-hidden mt-1">
-                              <div
-                                className="h-full bg-amber-400 rounded-full"
-                                style={{
-                                  width: `${Math.min(100, (camp.remainingSec / Math.max(1, camp.totalSec)) * 100)}%`,
-                                }}
-                              />
+                            <div className="mt-1.5 flex flex-col gap-1.5">
+                              {gameState.activeCampaigns.map((camp) => (
+                                <div key={camp.id} className="text-[11px] text-slate-200">
+                                  <div className="flex justify-between tabular-nums">
+                                    <span className="truncate font-semibold">{camp.name}</span>
+                                    <span className="text-amber-300 shrink-0 ml-2">
+                                      {Math.ceil(camp.remainingSec)}s left
+                                    </span>
+                                  </div>
+                                  <div className="h-1.5 bg-slate-800 rounded-full overflow-hidden mt-1">
+                                    <div
+                                      className="h-full bg-amber-400 rounded-full"
+                                      style={{
+                                        width: `${Math.min(100, (camp.remainingSec / Math.max(1, camp.totalSec)) * 100)}%`,
+                                      }}
+                                    />
+                                  </div>
+                                </div>
+                              ))}
                             </div>
                           </div>
-                        ))}
+                        )}
+
+                        {wholesaleOrders.length > 0 && (
+                          <div className="phone-card">
+                            <div className="flex items-center justify-between text-[11.5px] font-semibold text-emerald-300">
+                              <span>Rider En Route ({wholesaleOrders[0].id})</span>
+                              <span className="tabular-nums">
+                                {Math.max(1, Math.ceil(wholesaleOrders[0].eta))}s
+                              </span>
+                            </div>
+                            <div className="text-[10.5px] text-slate-400 mt-0.5">
+                              Delivery bay par boxes utarne wale hain
+                            </div>
+                          </div>
+                        )}
                       </div>
-                    </div>
+                    )
                   )}
 
-                  {wholesaleOrders.length > 0 && (
-                    <div className="phone-card">
-                      <div className="flex items-center justify-between text-[11.5px] font-semibold text-emerald-300">
-                        <span>Rider En Route ({wholesaleOrders[0].id})</span>
-                        <span className="tabular-nums">
-                          {Math.max(1, Math.ceil(wholesaleOrders[0].eta))}s
-                        </span>
-                      </div>
-                      <div className="text-[10.5px] text-slate-400 mt-0.5">
-                        Delivery bay par boxes utarne wale hain
-                      </div>
-                    </div>
+                  {activeApp === 'map' && (
+                    <GtaCargoMap
+                      truck={truckTelemetry}
+                      player={playerPose}
+                      pendingCount={pendingOrders.length}
+                      readyCount={readyOrders.length}
+                      landscape={isLandscapeMobile}
+                      onPackAll={() => engine?.packAllMarketingOrders()}
+                      onDispatch={() => engine?.dispatchDeliveryTruck()}
+                    />
                   )}
-                </div>
-              )}
-
-              {activeApp === 'map' && (
-                <GtaCargoMap
-                  truck={truckTelemetry}
-                  player={playerPose}
-                  pendingCount={pendingOrders.length}
-                  readyCount={readyOrders.length}
-                  onPackAll={() => engine?.packAllMarketingOrders()}
-                  onDispatch={() => engine?.dispatchDeliveryTruck()}
-                />
-              )}
 
               {activeApp === 'marketing' && (
                 <div className="flex flex-col gap-2.5">
@@ -662,133 +837,397 @@ export const SmartphoneModal: React.FC<SmartphoneModalProps> = ({
               )}
 
               {activeApp === 'orders' && (
-                <div className="flex flex-col gap-2.5">
-                  {/* Truck Dispatch Card */}
-                  <div className="phone-card">
-                    <div className="flex items-center justify-between gap-2">
-                      <div>
-                        <div className="text-[12px] font-bold text-white">
-                          Online Orders Fleet
+                selectedOrder ? (
+                  <div className="flex flex-col gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedOrderId(null)}
+                      className="phone-action-btn bg-slate-800 text-sky-300 border border-slate-700 justify-start gap-2"
+                    >
+                      <span>← All Orders Queue</span>
+                    </button>
+
+                    {/* Customer Order Profile Header Card */}
+                    <div className="phone-card flex flex-col gap-2.5">
+                      <div className="flex items-center gap-3">
+                        <div
+                          className="w-12 h-12 rounded-full overflow-hidden shrink-0 border-2 border-emerald-400/70 flex items-center justify-center text-[13px] font-bold text-white"
+                          style={{ background: selectedOrder.customer?.avatarBg || '#1e3a8a' }}
+                        >
+                          <img
+                            src={
+                              selectedOrder.customer?.avatarUrl ||
+                              'https://randomuser.me/api/portraits/men/11.jpg'
+                            }
+                            alt={selectedOrder.customer?.name || 'Customer'}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover block"
+                          />
                         </div>
-                        <div className="text-[10.5px] text-slate-400 tabular-nums">
-                          {readyOrders.length} Ready · {pendingOrders.length} Pending ·{' '}
-                          {truckActive ? `Truck ${truckPhase}` : 'Truck Docked'}
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[14px] font-extrabold text-white truncate">
+                            {selectedOrder.customer?.name || 'Online Buyer'}
+                          </div>
+                          <div className="text-[11px] text-slate-300 tabular-nums">
+                            {selectedOrder.customer?.city || 'Lahore'} · {selectedOrder.id}
+                          </div>
+                          <div className="mt-1 inline-flex items-center gap-1.5">
+                            <span
+                              className={`px-2 py-0.5 rounded text-[9.5px] font-extrabold uppercase ${
+                                selectedOrder.status === 'Ready to Load'
+                                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/50'
+                                  : selectedOrder.status === 'Accepted'
+                                    ? 'bg-sky-500/20 text-sky-300 border border-sky-500/50'
+                                    : 'bg-amber-500/20 text-amber-300 border border-amber-500/50'
+                              }`}
+                            >
+                              {selectedOrder.status}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <div className="text-[10px] text-slate-400">Order Bill</div>
+                          <div className="text-[14px] font-extrabold text-emerald-400 tabular-nums">
+                            {fmtPKR(selectedOrder.total)}
+                          </div>
                         </div>
                       </div>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2 mt-2">
-                      <button
-                        type="button"
-                        disabled={pendingOrders.length === 0}
-                        onClick={() => engine?.packAllMarketingOrders()}
-                        className="phone-action-btn bg-sky-600 text-white font-semibold disabled:opacity-40"
-                      >
-                        Pack All ({pendingOrders.length})
-                      </button>
-                      <button
-                        type="button"
-                        disabled={truckActive || marketingOrders.length === 0}
-                        onClick={() => engine?.dispatchDeliveryTruck()}
-                        className="phone-action-btn bg-emerald-500 text-slate-950 font-bold disabled:opacity-40"
-                      >
-                        {truckActive ? 'Truck En Route' : 'Dispatch Truck'}
-                      </button>
-                    </div>
-                  </div>
 
-                  {/* Filter Segmented Control */}
-                  <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-900 border border-slate-800">
-                    {(['all', 'ready', 'pending'] as const).map((f) => (
-                      <button
-                        key={f}
-                        type="button"
-                        onClick={() => setOrderFilter(f)}
-                        className={`h-8 rounded-lg text-[11px] font-bold capitalize transition-colors ${
-                          orderFilter === f
-                            ? 'bg-slate-100 text-slate-950'
-                            : 'text-slate-400 hover:text-white'
-                        }`}
-                      >
-                        {f} (
-                        {f === 'all'
-                          ? marketingOrders.length
-                          : f === 'ready'
-                            ? readyOrders.length
-                            : pendingOrders.length}
-                        )
-                      </button>
-                    ))}
-                  </div>
-
-                  {/* Orders List */}
-                  <div className="flex flex-col gap-2">
-                    {filteredOrders.map((ord) => {
-                      const custName = ord.customer?.name || 'Online Buyer';
-                      const avatarSrc =
-                        ord.customer?.avatarUrl ||
-                        'https://randomuser.me/api/portraits/men/11.jpg';
-                      return (
-                      <div key={ord.id} className="phone-card flex flex-col gap-1.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2.5 min-w-0">
+                      {(selectedOrder.status === 'Accepted' ||
+                        selectedOrder.status === 'Ready to Load') && (
+                        <div className="pt-1 border-t border-slate-800">
+                          <div className="flex justify-between text-[10.5px] font-bold text-slate-200 tabular-nums">
+                            <span>TAM 80 Truck Loading Progress</span>
+                            <span className="text-emerald-400">
+                              {selectedOrder.loadedBoxes || 0} /{' '}
+                              {selectedOrder.requiredBoxes || selectedOrder.items.length} Boxes
+                            </span>
+                          </div>
+                          <div className="h-2 bg-slate-800 rounded-full overflow-hidden mt-1.5">
                             <div
-                              className="w-9 h-9 rounded-full overflow-hidden shrink-0 border border-slate-600/80 flex items-center justify-center text-[11px] font-bold text-white"
-                              style={{ background: ord.customer?.avatarBg || '#1e3a8a' }}
-                            >
-                              <img
-                                src={avatarSrc}
-                                alt={custName}
-                                referrerPolicy="no-referrer"
-                                loading="lazy"
-                                className="w-full h-full object-cover block"
-                                onError={(e) => {
-                                  const img = e.currentTarget;
-                                  img.style.display = 'none';
-                                  if (img.parentElement) {
-                                    img.parentElement.textContent = custName
-                                      .split(' ')
-                                      .map((w) => w[0])
-                                      .slice(0, 2)
-                                      .join('')
-                                      .toUpperCase();
+                              className="h-full bg-emerald-400 rounded-full transition-all"
+                              style={{
+                                width: `${Math.min(
+                                  100,
+                                  ((selectedOrder.loadedBoxes || 0) /
+                                    Math.max(1, selectedOrder.requiredBoxes || selectedOrder.items.length)) *
+                                    100
+                                )}%`,
+                              }}
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Item List with Dedicated Part Icons + Store Room Availability */}
+                    <div className="text-[11px] font-bold text-slate-300 px-0.5">
+                      Ordered Items ({selectedOrder.items.length}) — Store Room Boxes
+                    </div>
+                    <div className="flex flex-col gap-2">
+                      {selectedOrder.items.map((it) => {
+                        const part = PARTS_BY_ID[it.partId];
+                        const storeCount = gameState.storeStock?.[it.partId] || 0;
+                        const rackCount = gameState.stock[it.partId] || 0;
+                        const isLoaded = (it.loadedBoxes || 0) >= 1;
+                        return (
+                          <div
+                            key={it.partId}
+                            className="phone-card flex items-center gap-2.5"
+                          >
+                            <PartIcon partId={it.partId} size={38} />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="text-[12px] font-bold text-white truncate">
+                                  {part?.name || it.partId}
+                                </span>
+                                <span className="text-[11px] font-extrabold text-amber-300 tabular-nums shrink-0">
+                                  {it.qty} PCS
+                                </span>
+                              </div>
+                              <div className="text-[10px] text-slate-400 tabular-nums mt-0.5">
+                                {part?.cat || 'Auto Part'} · {fmtPKR(it.price * it.qty)}
+                              </div>
+                              <div className="flex items-center gap-2 mt-1 text-[10px] tabular-nums">
+                                <span
+                                  className={
+                                    storeCount > 0 ? 'text-emerald-300 font-semibold' : 'text-red-400 font-semibold'
                                   }
-                                }}
-                              />
-                            </div>
-                            <div className="min-w-0">
-                              <div className="text-[12px] font-bold text-white truncate">
-                                {custName}
-                              </div>
-                              <div className="text-[10.5px] text-slate-400 tabular-nums truncate">
-                                {ord.id} · {ord.customer?.city || 'Lahore'} · {ord.status}
+                                >
+                                  Store Room: {storeCount} Box
+                                </span>
+                                <span className="text-slate-500">·</span>
+                                <span className="text-sky-300 font-semibold">
+                                  Shop Rack: {rackCount}
+                                </span>
+                                {selectedOrder.status !== 'Pending Online Order' && (
+                                  <>
+                                    <span className="text-slate-500">·</span>
+                                    <span
+                                      className={
+                                        isLoaded ? 'text-emerald-400 font-bold' : 'text-amber-300 font-bold'
+                                      }
+                                    >
+                                      {isLoaded ? 'Loaded on Truck ✓' : 'Pick from Store'}
+                                    </span>
+                                  </>
+                                )}
                               </div>
                             </div>
                           </div>
-                          <div className="text-[12px] font-extrabold text-emerald-400 tabular-nums shrink-0">
-                            {fmtPKR(ord.total)}
-                          </div>
-                        </div>
+                        );
+                      })}
+                    </div>
 
-                        <div className="text-[10.5px] text-slate-300">
-                          {ord.items
-                            .map((it) => `${it.qty}x ${PARTS_BY_ID[it.partId]?.name || it.partId}`)
-                            .join(', ')}
-                        </div>
+                    {/* Order Actions */}
+                    {selectedOrder.status === 'Pending Online Order' && (
+                      <div className="grid grid-cols-3 gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            engine?.declineMarketingOrder(selectedOrder.id);
+                            setSelectedOrderId(null);
+                          }}
+                          className="phone-action-btn bg-slate-800 hover:bg-red-950/80 text-red-300 border border-red-700/50"
+                        >
+                          Decline
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => engine?.acceptMarketingOrder(selectedOrder.id)}
+                          className="col-span-2 phone-action-btn bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold"
+                        >
+                          Accept Order ✓
+                        </button>
+                      </div>
+                    )}
 
-                        {ord.status === 'Pending Online Order' && (
+                    {selectedOrder.status === 'Accepted' && (
+                      <div className="phone-card border-sky-500/40 bg-sky-950/30">
+                        <div className="text-[11px] font-bold text-sky-200">
+                          Ab Peeche Store Room Jayein!
+                        </div>
+                        <div className="text-[10.5px] text-slate-300 mt-0.5 leading-snug">
+                          Store racks se in items ke boxes 1-1 utha kar bahar TAM 80 Truck par load karein (Auto Worker bhi madad karega).
+                        </div>
+                        <div className="grid grid-cols-2 gap-2 mt-2">
                           <button
                             type="button"
-                            onClick={() => engine?.packMarketingOrder(ord.id)}
-                            className="phone-action-btn bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700"
+                            onClick={() => setActiveApp('stock')}
+                            className="phone-action-btn bg-slate-800 text-amber-300 border border-slate-700"
                           >
-                            Mark Ready to Load
+                            Buy Store Stock
                           </button>
-                        )}
+                          <button
+                            type="button"
+                            onClick={() => onClose()}
+                            className="phone-action-btn bg-sky-500 text-slate-950 font-bold"
+                          >
+                            Walk to Store →
+                          </button>
+                        </div>
                       </div>
-                      );
-                    })}
+                    )}
+
+                    {selectedOrder.status === 'Ready to Load' && (
+                      <button
+                        type="button"
+                        disabled={truckActive}
+                        onClick={() => {
+                          engine?.dispatchDeliveryTruck();
+                          setActiveApp('map');
+                        }}
+                        className="phone-action-btn bg-emerald-500 text-slate-950 font-extrabold disabled:opacity-40"
+                      >
+                        {truckActive ? 'TAM 80 En Route' : 'Dispatch TAM 80 Flatbed Now'}
+                      </button>
+                    )}
                   </div>
-                </div>
+                ) : (
+                  <div className="flex flex-col gap-2.5">
+                    {/* Truck Dispatch & Loaded Cargo Deck Card */}
+                    <div className="phone-card">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <div className="text-[12px] font-bold text-white">
+                            TAM 80 Order Fulfillment
+                          </div>
+                          <div className="text-[10.5px] text-slate-400 tabular-nums">
+                            {truckCargoItems.length}/8 Boxes Loaded · {acceptedOrders.length} Accepted ·{' '}
+                            {pendingOrders.length} New
+                          </div>
+                        </div>
+                      </div>
+
+                      {truckCargoItems.length > 0 && (
+                        <div className="flex flex-wrap gap-1 mt-2 p-1.5 rounded-lg bg-slate-950/80 border border-slate-800">
+                          {truckCargoItems.map((cargo, idx) => (
+                            <div
+                              key={`${cargo.partId}-${idx}`}
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-800/90 border border-slate-700 text-[9.5px] text-slate-100 font-semibold tabular-nums"
+                            >
+                              <PartIcon partId={cargo.partId} size={15} />
+                              <span>{cargo.partName}</span>
+                              <span className="text-amber-300">{cargo.qty}x</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-2 gap-2 mt-2">
+                        <button
+                          type="button"
+                          onClick={() => setActiveApp('map')}
+                          className="phone-action-btn bg-slate-800 text-sky-300 border border-slate-700 font-semibold"
+                        >
+                          Open GTA GPS Map
+                        </button>
+                        <button
+                          type="button"
+                          disabled={truckActive || (truckCargoItems.length === 0 && readyOrders.length === 0)}
+                          onClick={() => engine?.dispatchDeliveryTruck()}
+                          className="phone-action-btn bg-emerald-500 text-slate-950 font-bold disabled:opacity-40"
+                        >
+                          {truckActive
+                            ? `Truck ${truckPhase}`
+                            : `Dispatch (${truckCargoItems.length} Boxes)`}
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Filter Segmented Control */}
+                    <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-slate-900 border border-slate-800">
+                      {(['all', 'pending', 'accepted', 'ready'] as const).map((f) => (
+                        <button
+                          key={f}
+                          type="button"
+                          onClick={() => setOrderFilter(f)}
+                          className={`h-8 rounded-lg text-[10.5px] font-bold capitalize transition-colors ${
+                            orderFilter === f
+                              ? 'bg-slate-100 text-slate-950'
+                              : 'text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          {f} (
+                          {f === 'all'
+                            ? marketingOrders.length
+                            : f === 'pending'
+                              ? pendingOrders.length
+                              : f === 'accepted'
+                                ? acceptedOrders.length
+                                : readyOrders.length}
+                          )
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Clickable Customer Order Profiles Queue */}
+                    <div className="flex flex-col gap-2">
+                      {filteredOrders.length === 0 ? (
+                        <div className="phone-card text-center py-4 text-[11px] text-slate-400">
+                          Is filter mein abhi koi order nahi hai — naye orders khud aa rahe hain.
+                        </div>
+                      ) : (
+                        filteredOrders.map((ord) => {
+                          const custName = ord.customer?.name || 'Online Buyer';
+                          const avatarSrc =
+                            ord.customer?.avatarUrl ||
+                            'https://randomuser.me/api/portraits/men/11.jpg';
+                          const reqBoxes = ord.requiredBoxes || ord.items.length;
+                          const loadedBoxes = ord.loadedBoxes || 0;
+                          return (
+                            <div
+                              key={ord.id}
+                              role="button"
+                              tabIndex={0}
+                              onClick={() => setSelectedOrderId(ord.id)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') setSelectedOrderId(ord.id);
+                              }}
+                              className="phone-card flex flex-col gap-2 cursor-pointer hover:border-emerald-500/60 transition-colors"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <div
+                                    className="w-10 h-10 rounded-full overflow-hidden shrink-0 border border-slate-600/80 flex items-center justify-center text-[11px] font-bold text-white"
+                                    style={{ background: ord.customer?.avatarBg || '#1e3a8a' }}
+                                  >
+                                    <img
+                                      src={avatarSrc}
+                                      alt={custName}
+                                      referrerPolicy="no-referrer"
+                                      loading="lazy"
+                                      className="w-full h-full object-cover block"
+                                    />
+                                  </div>
+                                  <div className="min-w-0">
+                                    <div className="text-[12.5px] font-bold text-white truncate">
+                                      {custName}
+                                    </div>
+                                    <div className="text-[10px] text-slate-400 tabular-nums truncate">
+                                      {ord.id} · {ord.customer?.city || 'Lahore'} · {ord.status}
+                                    </div>
+                                  </div>
+                                </div>
+                                <div className="text-right shrink-0">
+                                  <div className="text-[12px] font-extrabold text-emerald-400 tabular-nums">
+                                    {fmtPKR(ord.total)}
+                                  </div>
+                                  <div className="text-[9.5px] text-sky-300 font-semibold">
+                                    Tap Profile →
+                                  </div>
+                                </div>
+                              </div>
+
+                              {/* Item Icons Row */}
+                              <div className="flex flex-wrap gap-1.5">
+                                {ord.items.map((it) => (
+                                  <div
+                                    key={it.partId}
+                                    className="inline-flex items-center gap-1.5 px-1.5 py-1 rounded-md bg-slate-900/90 border border-slate-700/70 text-[10px] text-slate-200 font-semibold tabular-nums"
+                                  >
+                                    <PartIcon partId={it.partId} size={18} />
+                                    <span>
+                                      {it.qty}x {PARTS_BY_ID[it.partId]?.name || it.partId}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+
+                              {ord.status === 'Pending Online Order' ? (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    engine?.acceptMarketingOrder(ord.id);
+                                  }}
+                                  className="phone-action-btn bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold"
+                                >
+                                  Accept Order ✓
+                                </button>
+                              ) : (
+                                <div className="flex items-center justify-between text-[10.5px] px-1 pt-0.5 tabular-nums">
+                                  <span className="text-slate-300 font-semibold">
+                                    Truck Load Progress
+                                  </span>
+                                  <span
+                                    className={
+                                      loadedBoxes >= reqBoxes
+                                        ? 'text-emerald-400 font-bold'
+                                        : 'text-amber-300 font-bold'
+                                    }
+                                  >
+                                    {loadedBoxes}/{reqBoxes} Boxes Loaded
+                                  </span>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                )
               )}
 
               {activeApp === 'details' && (
@@ -903,25 +1342,37 @@ export const SmartphoneModal: React.FC<SmartphoneModalProps> = ({
                   <div className="flex flex-col gap-2">
                     {filteredParts.map((part) => {
                       const qty = gameState.stock[part.id] || 0;
+                      const storeBoxes = gameState.storeStock?.[part.id] || 0;
                       const boxCost = part.wholesale * part.boxQty;
                       return (
-                        <div key={part.id} className="phone-card flex items-center justify-between gap-2">
-                          <div className="min-w-0">
+                        <div key={part.id} className="phone-card flex items-center gap-2.5">
+                          <PartIcon partId={part.id} size={34} />
+                          <div className="min-w-0 flex-1">
                             <div className="text-[12px] font-bold text-white truncate">
                               {part.name}
                             </div>
-                            <div className="text-[10.5px] text-slate-400 tabular-nums">
-                              Shelf: {qty} · Box ({part.boxQty}x): {fmtPKR(boxCost)}
+                            <div className="text-[10px] text-slate-400 tabular-nums">
+                              Rack: {qty} · Store: {storeBoxes} Box ({part.boxQty}x) · {fmtPKR(boxCost)}
                             </div>
                           </div>
-                          <button
-                            type="button"
-                            disabled={gameState.cash < boxCost}
-                            onClick={() => engine?.buyInstantBox(part.id)}
-                            className="px-3 h-9 rounded-lg bg-emerald-500 text-slate-950 text-[11px] font-bold shrink-0 disabled:opacity-40"
-                          >
-                            Order Box
-                          </button>
+                          <div className="flex flex-col gap-1 shrink-0">
+                            <button
+                              type="button"
+                              disabled={gameState.cash < boxCost}
+                              onClick={() => engine?.buyStoreStockBox(part.id)}
+                              className="px-2.5 h-7 rounded-md bg-sky-500 text-slate-950 text-[10px] font-extrabold disabled:opacity-40"
+                            >
+                              +Store Box
+                            </button>
+                            <button
+                              type="button"
+                              disabled={gameState.cash < boxCost}
+                              onClick={() => engine?.buyInstantBox(part.id)}
+                              className="px-2.5 h-7 rounded-md bg-emerald-500 text-slate-950 text-[10px] font-extrabold disabled:opacity-40"
+                            >
+                              +Shop Rack
+                            </button>
+                          </div>
                         </div>
                       );
                     })}
@@ -1167,49 +1618,55 @@ export const SmartphoneModal: React.FC<SmartphoneModalProps> = ({
               )}
             </div>
 
-            {/* Bottom Thumb Reach Dock */}
-            <div className="phone-dock">
-              <button
-                type="button"
-                className={`phone-dock-btn ${activeApp === 'home' ? 'active' : ''}`}
-                onClick={() => setActiveApp('home')}
-              >
-                <svg width="17" height="17" viewBox="0 0 24 24" fill="none">
-                  <path
-                    d="M3 10.5L12 3L21 10.5V20C21 20.6 20.6 21 20 21H4C3.4 21 3 20.6 3 20V10.5Z"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                  />
-                </svg>
-                <span>Home</span>
-              </button>
-              <button
-                type="button"
-                className={`phone-dock-btn ${activeApp === 'map' ? 'active' : ''}`}
-                onClick={() => setActiveApp('map')}
-              >
-                {renderAppIcon('map')}
-                <span>GPS Map</span>
-              </button>
-              <button
-                type="button"
-                className={`phone-dock-btn ${activeApp === 'orders' ? 'active' : ''}`}
-                onClick={() => setActiveApp('orders')}
-              >
-                {renderAppIcon('orders')}
-                <span>Orders</span>
-              </button>
-              <button
-                type="button"
-                className={`phone-dock-btn ${activeApp === 'marketing' ? 'active' : ''}`}
-                onClick={() => setActiveApp('marketing')}
-              >
-                {renderAppIcon('marketing')}
-                <span>Ads</span>
-              </button>
-            </div>
+            {!isLandscapeMobile && (
+              <>
+                {/* Bottom Thumb Reach Dock */}
+                <div className="phone-dock">
+                  <button
+                    type="button"
+                    className={`phone-dock-btn ${activeApp === 'home' ? 'active' : ''}`}
+                    onClick={() => setActiveApp('home')}
+                  >
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none">
+                      <path
+                        d="M3 10.5L12 3L21 10.5V20C21 20.6 20.6 21 20 21H4C3.4 21 3 20.6 3 20V10.5Z"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                      />
+                    </svg>
+                    <span>Home</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`phone-dock-btn ${activeApp === 'map' ? 'active' : ''}`}
+                    onClick={() => setActiveApp('map')}
+                  >
+                    {renderAppIcon('map')}
+                    <span>GPS Map</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`phone-dock-btn ${activeApp === 'orders' ? 'active' : ''}`}
+                    onClick={() => setActiveApp('orders')}
+                  >
+                    {renderAppIcon('orders')}
+                    <span>Orders</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`phone-dock-btn ${activeApp === 'marketing' ? 'active' : ''}`}
+                    onClick={() => setActiveApp('marketing')}
+                  >
+                    {renderAppIcon('marketing')}
+                    <span>Ads</span>
+                  </button>
+                </div>
 
-            <div className="phone-home-bar" aria-hidden="true" />
+                <div className="phone-home-bar" aria-hidden="true" />
+              </>
+            )}
+          </div>
+          </div>
           </div>
         </div>
       </div>

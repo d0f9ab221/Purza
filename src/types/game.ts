@@ -68,6 +68,7 @@ export interface MarketingOrderItem {
   partId: string;
   qty: number;
   price: number;
+  loadedBoxes?: number;
 }
 
 export interface MarketingOrder {
@@ -75,8 +76,11 @@ export interface MarketingOrder {
   customer: OnlineCustomer;
   items: MarketingOrderItem[];
   total: number;
-  status: 'Ready to Load' | 'Pending Online Order' | 'In Transit' | 'Delivered';
+  status: 'Ready to Load' | 'Accepted' | 'Pending Online Order' | 'In Transit' | 'Delivered' | 'Declined';
   eta: number;
+  createdAt?: number;
+  requiredBoxes?: number;
+  loadedBoxes?: number;
 }
 
 export interface WholesaleOrderItem {
@@ -130,6 +134,7 @@ export interface GameState {
   extraCustomerSlots: CharacterSlot[];
   charClipMap: Record<string, ClipRoles>;
   stock: Record<string, number>;
+  storeStock: Record<string, number>;
   prices: Record<string, number>;
 }
 
@@ -176,6 +181,13 @@ export interface MapWaypoint {
   kind: 'mart' | 'drop' | 'highway';
 }
 
+export interface TruckCargoItem {
+  partId: string;
+  partName: string;
+  qty: number;
+  orderId?: string;
+}
+
 export interface TruckTelemetry {
   active: boolean;
   phase: 'idle' | 'dispatch' | 'return';
@@ -210,9 +222,11 @@ export interface GameSnapshot {
   fps: number;
   phoneOpen: boolean;
   gameState: GameState;
-  heldBox: { partId: string; partName: string; qty: number } | null;
+  heldBox: { partId: string; partName: string; qty: number; source?: 'store' | 'rack' | 'drop' } | null;
   interactLabel: string | null;
   marketingOrders: MarketingOrder[];
+  latestOrderNotification: MarketingOrder | null;
+  truckCargoItems: TruckCargoItem[];
   wholesaleOrders: WholesaleOrder[];
   truckActive: boolean;
   truckPhase: 'idle' | 'dispatch' | 'return';
@@ -225,4 +239,6 @@ export interface GameSnapshot {
   billingSession: BillingSession | null;
   cctv: CCTVTelemetrySnapshot;
   notes: string;
+  tutorialStep: number;
+  tutorialDone: boolean;
 }

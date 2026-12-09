@@ -16,6 +16,7 @@ import {
   loadNotesText,
 } from './storage/persistence';
 import type { GameSnapshot, W11AppId } from './types/game';
+import type { PhoneAppId } from './components/SmartphoneModal';
 
 const INITIAL_SNAPSHOT: GameSnapshot = {
   gameStarted: false,
@@ -29,6 +30,8 @@ const INITIAL_SNAPSHOT: GameSnapshot = {
   heldBox: null,
   interactLabel: null,
   marketingOrders: [],
+  latestOrderNotification: null,
+  truckCargoItems: [],
   wholesaleOrders: [],
   truckActive: false,
   truckPhase: 'idle',
@@ -41,7 +44,7 @@ const INITIAL_SNAPSHOT: GameSnapshot = {
     speedKmh: 0,
     progress: 0,
     routeIndex: 0,
-    loadedBoxes: 8,
+    loadedBoxes: 0,
     deliveredStops: 0,
     totalStops: 4,
     destinationName: 'Purza Mart Loading Dock',
@@ -72,6 +75,8 @@ const INITIAL_SNAPSHOT: GameSnapshot = {
     camId: 'QUAD',
   },
   notes: loadNotesText(),
+  tutorialStep: 0,
+  tutorialDone: true,
 };
 
 export function App() {
@@ -88,6 +93,8 @@ export function App() {
   const [pcOpen, setPcOpen] = useState(false);
   const [pcActiveTab, setPcActiveTab] = useState<W11AppId>('home');
   const [phoneOpen, setPhoneOpen] = useState(false);
+  const [phoneInitialApp, setPhoneInitialApp] = useState<PhoneAppId | null>(null);
+  const [phoneFocusedOrderId, setPhoneFocusedOrderId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [billingOpen, setBillingOpen] = useState(false);
 
@@ -235,6 +242,15 @@ export function App() {
     }
   }, []);
 
+  const handleOpenOrderProfile = useCallback((orderId: string) => {
+    setPcOpen(false);
+    setSettingsOpen(false);
+    setBillingOpen(false);
+    setPhoneInitialApp('orders');
+    setPhoneFocusedOrderId(orderId);
+    setPhoneOpen(true);
+  }, []);
+
   return (
     <>
       <div id="canvas-host" ref={canvasHostRef} />
@@ -266,6 +282,7 @@ export function App() {
         }}
         onToggleFullscreen={toggleFullscreen}
         onTogglePhone={() => setPhoneOpen((p) => !p)}
+        onOpenOrderProfile={handleOpenOrderProfile}
       />
 
       {phoneOpen && (
@@ -273,6 +290,12 @@ export function App() {
           open={phoneOpen}
           snapshot={snapshot}
           engine={engineRef.current}
+          initialApp={phoneInitialApp}
+          initialOrderId={phoneFocusedOrderId}
+          onConsumeInitialTarget={() => {
+            setPhoneInitialApp(null);
+            setPhoneFocusedOrderId(null);
+          }}
           onClose={() => setPhoneOpen(false)}
         />
       )}
